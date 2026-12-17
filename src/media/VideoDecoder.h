@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "core/Types.h"
 #include <QImage>
 #include <QString>
@@ -34,12 +34,13 @@ public:
     // Scale the current decoded frame into dst (dst must be allocated: format/width/height/data).
     bool scaleInto(AVFrame* src, AVFrame* dst);
 
+    void setSmoothGaps(bool value) { m_smoothGaps=value; }
     int width() const;
     int height() const;
 
 private:
     bool seekTo(Time t);
-    int decodeNext();  // 0 = got frame, <0 error/EOF
+    int decodeNext();  // fill m_next without downloading skipped GPU frames
     Time framePts(AVFrame* f) const;
 
     AVFormatContext* m_fmt = nullptr;
@@ -47,7 +48,17 @@ private:
     AVBufferRef* m_hwDevice = nullptr;
     AVFrame* m_frame = nullptr;     // raw (may be hw)
     AVFrame* m_swFrame = nullptr;   // transferred from hw
-    AVFrame* m_cur = nullptr;       // current software frame (owned ref)
+    AVFrame* m_cur = nullptr;       // current frame, possibly GPU-backed
+    AVFrame* m_next = nullptr;
+    AVFrame* m_nextSW = nullptr;
+    AVFrame* m_interpolated = nullptr;
+    AVFrame* m_quarter = nullptr;
+    AVFrame* quarterNV12(AVFrame* src);
+    bool m_smoothGaps = false;
+    double m_averageRate = 0;
+    AVFrame* readPixels(AVFrame* raw, AVFrame* cache);
+    AVFrame* blendGap(Time t);
+    Time m_nextPts = 0, m_requested = -1;
     AVPacket* m_pkt = nullptr;
     SwsContext* m_sws = nullptr;
     int m_stream = -1;

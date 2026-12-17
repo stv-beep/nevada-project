@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "core/Project.h"
 #include <QObject>
 
@@ -42,6 +42,9 @@ public:
     void deleteSelected();                // Delete
     void trimStartToCursor();             // Alt+[
     void trimEndToCursor();               // Alt+]
+    enum class Edge { Start, End, FadeIn, FadeOut };
+    std::vector<Event> edgePreview(int id, Edge edge, Time target);
+    void editEdge(int id, Edge edge, Time target);
     void trimToLoop();                    // Ctrl+T
     void selectAll();                     // Ctrl+A
     void deselectAll();

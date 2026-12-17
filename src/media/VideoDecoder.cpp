@@ -1,5 +1,6 @@
-#include "media/VideoDecoder.h"
+﻿#include "media/VideoDecoder.h"
 #include <algorithm>
+#include "media/Blend.h"
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -29,6 +30,11 @@ void VideoDecoder::close() {
     av_frame_free(&m_frame);
     av_frame_free(&m_swFrame);
     av_frame_free(&m_cur);
+    av_frame_free(&m_next);
+    av_frame_free(&m_nextSW);
+    av_frame_free(&m_interpolated);
+    av_frame_free(&m_quarter);
+    m_requested = -1;
     av_packet_free(&m_pkt);
     avcodec_free_context(&m_ctx);
     av_buffer_unref(&m_hwDevice);
@@ -93,6 +99,10 @@ bool VideoDecoder::open(const QString& path, bool hwAccel) {
     m_frame = av_frame_alloc();
     m_swFrame = av_frame_alloc();
     m_cur = av_frame_alloc();
+    m_next = av_frame_alloc();
+    m_nextSW = av_frame_alloc();
+    m_interpolated = av_frame_alloc();
+    m_averageRate = av_q2d(st->avg_frame_rate);
     m_pkt = av_packet_alloc();
     m_eof = false;
     return true;
@@ -111,32 +121,22 @@ bool VideoDecoder::seekTo(Time t) {
     if (av_seek_frame(m_fmt, m_stream, ts, AVSEEK_FLAG_BACKWARD) < 0)
         av_seek_frame(m_fmt, m_stream, ts, AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_ANY);
     avcodec_flush_buffers(m_ctx);
+    av_frame_unref(m_next);
+    av_frame_unref(m_nextSW);
+    av_frame_unref(m_cur);
+    av_frame_unref(m_swFrame);
     m_eof = false;
     m_hasCur = false;
     return true;
 }
 
-// Decodes the next frame into m_cur. Returns 0 on success.
+// Keep one frame ahead to sample variable frame rates by actual timestamps.
 int VideoDecoder::decodeNext() {
     for (;;) {
         int r = avcodec_receive_frame(m_ctx, m_frame);
         if (r == 0) {
-            AVFrame* src = m_frame;
-            if (m_frame->format == AV_PIX_FMT_D3D11) {
-                av_frame_unref(m_swFrame);
-                if (av_hwframe_transfer_data(m_swFrame, m_frame, 0) < 0) {
-                    av_frame_unref(m_frame);
-                    continue;
-                }
-                av_frame_copy_props(m_swFrame, m_frame);
-                src = m_swFrame;
-            }
-            Time pts = framePts(m_frame);
-            av_frame_unref(m_cur);
-            av_frame_move_ref(m_cur, src);
-            if (src != m_frame) av_frame_unref(m_frame);
-            m_curPts = pts;
-            m_hasCur = true;
+            m_nextPts = framePts(m_frame);
+            av_frame_move_ref(m_next, m_frame);
             return 0;
         }
         if (r == AVERROR_EOF) { m_eof = true; return r; }
@@ -156,28 +156,81 @@ int VideoDecoder::decodeNext() {
 AVFrame* VideoDecoder::decodedFrameAt(Time t) {
     if (!m_fmt) return nullptr;
     if (t < 0) t = 0;
-    // Already showing the right frame?
-    if (m_hasCur && t >= m_curPts && (t < m_curPts + m_frameDur || m_eof)) return m_cur;
-
-    // Seek if going backwards or jumping far ahead
-    if (!m_hasCur || t < m_curPts || t > m_curPts + 3 * kUs) {
+    // A selected frame can be slightly ahead of t. Only a backwards request
+    // should rewind the demuxer, never jitter in the source timestamps.
+    if ((!m_hasCur && t > 0) || t < m_requested || t > m_requested + 3 * kUs)
         seekTo(t);
+    m_requested = t;
+    while (!m_eof) {
+        if (!m_next->data[0] && decodeNext() < 0) break;
+        if (m_hasCur && m_curPts < t && m_nextPts > t && m_smoothGaps &&
+            m_averageRate>=50 && m_averageRate<=65) {
+            const Time gap=m_nextPts-m_curPts;
+            // A sub-60 fps camera drifts through the output frame grid.
+            // Avoid blending near an actual exposure or across a long discontinuity.
+            const Time distance=std::min(t-m_curPts,m_nextPts-t);
+            if (gap<=90000 && (gap>=30000 || (m_averageRate<59 && distance>=4000))) {
+                if (auto blended=blendGap(t)) return blended;
+            }
+        }
+        if (m_hasCur && m_nextPts > t && m_nextPts - t >= t - m_curPts) break;
+        av_frame_unref(m_cur);
+        av_frame_move_ref(m_cur, m_next);
+        m_curPts = m_nextPts;
+        m_hasCur = true;
+        av_frame_unref(m_swFrame);
+        std::swap(m_swFrame,m_nextSW);
+        if (m_curPts >= t) break;
     }
-    int guard = 0;
-    for (;;) {
-        if (m_eof) break;
-        if (decodeNext() < 0) break;
-        if (m_curPts + m_frameDur > t) break;
-        if (++guard > 2000) break;
+    if (!m_hasCur) return nullptr;
+    return readPixels(m_cur,m_swFrame);
+}
+
+AVFrame* VideoDecoder::readPixels(AVFrame* raw, AVFrame* cache) {
+    if (raw->format != AV_PIX_FMT_D3D11) return raw;
+    if (!cache->data[0]) {
+        if (av_hwframe_transfer_data(cache, raw, 0) < 0) return nullptr;
+        av_frame_copy_props(cache, raw);
     }
-    return m_hasCur ? m_cur : nullptr;
+    return cache;
+}
+
+AVFrame* VideoDecoder::blendGap(Time t) {
+    AVFrame* a=readPixels(m_cur,m_swFrame);
+    AVFrame* b=readPixels(m_next,m_nextSW);
+    if (!a || !b || a->format!=b->format || a->width!=b->width || a->height!=b->height ||
+        (a->width&1) || (a->height&1)) return nullptr;
+    const bool nv12=a->format==AV_PIX_FMT_NV12;
+    if (!nv12 && a->format!=AV_PIX_FMT_YUV420P && a->format!=AV_PIX_FMT_YUVJ420P) return nullptr;
+    AVFrame* dst=m_interpolated;
+    if (dst->width!=a->width || dst->height!=a->height || dst->format!=a->format || !dst->data[0]) {
+        av_frame_unref(dst);
+        dst->format=a->format;
+        dst->width=a->width;
+        dst->height=a->height;
+        if (av_frame_get_buffer(dst,32)<0) return nullptr;
+    }
+    dst->color_range=a->color_range;
+    dst->colorspace=a->colorspace;
+    const int weight=int((t-m_curPts)*256/(m_nextPts-m_curPts));
+    for (int plane=0;plane<(nv12?2:3);++plane) {
+        const int width=(!plane || nv12)?a->width:a->width/2;
+        for (int y=0;y<(plane?a->height/2:a->height);++y) {
+            const auto* left=a->data[plane]+y*a->linesize[plane];
+            const auto* right=b->data[plane]+y*b->linesize[plane];
+            auto* out=dst->data[plane]+y*dst->linesize[plane];
+            blendRow(out,left,right,width,256-weight,weight,128);
+        }
+    }
+    return dst;
 }
 
 bool VideoDecoder::scaleInto(AVFrame* src, AVFrame* dst) {
     if (!src || !dst) return false;
     m_sws = sws_getCachedContext(m_sws, src->width, src->height, AVPixelFormat(src->format),
                                  dst->width, dst->height, AVPixelFormat(dst->format),
-                                 SWS_BILINEAR, nullptr, nullptr, nullptr);
+                                 dst->format == AV_PIX_FMT_BGRA && dst->width < src->width
+                                     ? SWS_FAST_BILINEAR : SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!m_sws) return false;
     // Correct YUV->RGB matrix (BT.709 for HD/4K sources) so colours match VEGAS
     const AVPixFmtDescriptor* sd = av_pix_fmt_desc_get(AVPixelFormat(src->format));
@@ -193,9 +246,59 @@ bool VideoDecoder::scaleInto(AVFrame* src, AVFrame* dst) {
     return true;
 }
 
+// Reduce UHD NV12 to 960x540 before RGB conversion. Average a 4x4 box
+// for every luma/chroma sample, keeping the interleaved U and V lanes apart.
+AVFrame* VideoDecoder::quarterNV12(AVFrame* src) {
+    if (!m_quarter) {
+        m_quarter=av_frame_alloc();
+        if (!m_quarter) return src;
+        m_quarter->format=AV_PIX_FMT_NV12;
+        m_quarter->width=960;
+        m_quarter->height=540;
+        if (av_frame_get_buffer(m_quarter,32)<0) {
+            av_frame_free(&m_quarter);
+            return src;
+        }
+    }
+    m_quarter->color_range=src->color_range;
+    m_quarter->colorspace=src->colorspace;
+    const auto mask=_mm_set1_epi16(255);
+    const auto ones=_mm_set1_epi16(1);
+    for (int plane=0;plane<2;++plane) {
+        int stride=src->linesize[plane];
+        for (int y=0;y<(540>>plane);++y) {
+            auto out=m_quarter->data[plane]+y*m_quarter->linesize[plane];
+            const auto* row=src->data[plane]+4*y*stride;
+            for (int i=0;i<3840;i+=16) {
+                auto load=[&](int dy){
+                    return _mm_loadu_si128(reinterpret_cast<const __m128i*>(row+i+dy*stride));
+                };
+                auto v=_mm_avg_epu8(_mm_avg_epu8(load(0),load(1)),_mm_avg_epu8(load(2),load(3)));
+                auto even=_mm_and_si128(v,mask);
+                auto odd=_mm_srli_epi16(v,8);
+                __m128i sum;
+                if (!plane) {
+                    sum=_mm_madd_epi16(_mm_add_epi16(even,odd),ones);
+                } else {
+                    auto u=_mm_madd_epi16(even,ones), v2=_mm_madd_epi16(odd,ones);
+                    auto pairs=_mm_packs_epi32(u,v2);
+                    auto totals=_mm_madd_epi16(pairs,ones);
+                    sum=_mm_unpacklo_epi32(totals,_mm_srli_si128(totals,8));
+                }
+                auto words=_mm_packs_epi32(_mm_srli_epi32(_mm_add_epi32(sum,_mm_set1_epi32(2)),2),sum);
+                int packed=_mm_cvtsi128_si32(_mm_packus_epi16(words,words));
+                memcpy(out+i/4,&packed,4);
+            }
+        }
+    }
+    return m_quarter;
+}
+
 QImage VideoDecoder::frameAt(Time t, int w, int h) {
     AVFrame* f = decodedFrameAt(t);
     if (!f || w <= 0 || h <= 0) return QImage();
+    if (f->format==AV_PIX_FMT_NV12 && f->width==3840 && f->height==2160 && w<=960 && h<=540)
+        f=quarterNV12(f);
     QImage img(w, h, QImage::Format_ARGB32);
     AVFrame dst;
     memset(&dst, 0, sizeof(dst));

@@ -1,4 +1,4 @@
-#include "engine/Renderer.h"
+﻿#include "engine/Renderer.h"
 #include "engine/Compositor.h"
 #include "engine/AudioMixer.h"
 #include "media/MediaProbe.h"
@@ -226,6 +226,7 @@ bool Renderer::render(QString& err) {
     };
 
     Compositor comp(m_s.hwDecode);
+    comp.setSmoothGaps(p.smoothGaps);
     AudioMixer mixer(rate);
     std::vector<float> abuf;
     int64_t audioWritten = 0;
@@ -260,6 +261,8 @@ bool Renderer::render(QString& err) {
             ptrdiff_t ls[4] = {vframe->linesize[0], vframe->linesize[1], vframe->linesize[2], vframe->linesize[3]};
             av_image_fill_black(vframe->data, ls, AVPixelFormat(vframe->format), AVCOL_RANGE_MPEG, W, H);
             done = true;
+        } else if (comp.composeNV12(layers,t,vframe)) {
+            done = true;
         } else if (layers.size() == 1 && !layers[0].media->isImage && layers[0].opacity >= 0.999 &&
                    layers[0].rect == QRect(0, 0, W, H)) {
             // Fast path: decode -> scale/convert straight into the encoder frame
@@ -292,11 +295,17 @@ bool Renderer::render(QString& err) {
         }
     }
     if (m_cancel) return false;
-    avcodec_send_frame(vctx, nullptr);
-    writePackets(vctx, vst);
-    if (actx) {
-        avcodec_send_frame(actx, nullptr);
-        writePackets(actx, ast);
+    if (avcodec_send_frame(vctx, nullptr) < 0 || !writePackets(vctx, vst) ||
+        (actx && (avcodec_send_frame(actx, nullptr) < 0 || !writePackets(actx, ast)))) {
+        err = "Error al escribir los últimos fotogramas.";
+        return false;
+    }
+    headerWritten = false;
+    int trailer = av_write_trailer(oc);
+    int closed = avio_closep(&oc->pb);
+    if (trailer < 0 || closed < 0) {
+        err = MediaProbe::ffmpegErr(trailer < 0 ? trailer : closed);
+        return false;
     }
     return true;
 }

@@ -1,4 +1,4 @@
-#include "core/Project.h"
+﻿#include "core/Project.h"
 #include <QFileInfo>
 #include <QJsonArray>
 #include <algorithm>
@@ -36,6 +36,8 @@ QJsonObject ProjectData::toJson() const {
     o["fpsNum"] = fps.num;
     o["fpsDen"] = fps.den;
     o["sampleRate"] = sampleRate;
+    o["smoothGaps"] = smoothGaps;
+    o["autoCrossfade"] = autoCrossfade;
     o["nextId"] = nextId;
     QJsonArray ma;
     for (const auto& m : media) {
@@ -90,6 +92,9 @@ ProjectData ProjectData::fromJson(const QJsonObject& o) {
     p.height = o["height"].toInt(1080);
     p.fps = {o["fpsNum"].toInt(60), o["fpsDen"].toInt(1)};
     p.sampleRate = o["sampleRate"].toInt(48000);
+    // Projects saved before 0.3 used hard cuts on overlap.
+    p.smoothGaps = o["smoothGaps"].toBool(true);
+    p.autoCrossfade = o["autoCrossfade"].toBool(false);
     p.nextId = o["nextId"].toInt(1);
     for (const auto& v : o["media"].toArray()) {
         MediaInfo m;

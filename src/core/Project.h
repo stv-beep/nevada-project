@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "core/Types.h"
 #include <QString>
 #include <QJsonObject>
@@ -36,6 +36,13 @@ struct Event {
     Time end() const { return start + length; }
 };
 
+// A crossfade spans the shared time between two consecutive clips.
+// A clip fully contained in another keeps its original overlay behavior.
+inline Time overlapDuration(const Event& left, const Event& right) {
+    if (left.start >= right.start || left.end() >= right.end()) return 0;
+    return left.end() > right.start ? left.end() - right.start : 0;
+}
+
 struct Track {
     int id = 0;
     TrackType type = TrackType::Video;
@@ -60,6 +67,8 @@ struct ProjectData {
     std::vector<MediaInfo> media;
     std::vector<Track> tracks;
     std::vector<Marker> markers;
+    bool autoCrossfade = true;
+    bool smoothGaps = true;
     int nextId = 1;
 
     int newId() { return nextId++; }

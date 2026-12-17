@@ -19,7 +19,7 @@ inline Time fromSeconds(double s) { return Time(std::llround(s * kSecond)); }
 
 // Frame <-> time helpers for a given frame rate
 inline int64_t timeToFrame(Time t, Rational fps) {
-    return int64_t(std::floor(double(t) * fps.num / (double(fps.den) * kSecond) + 1e-6));
+    return int64_t(std::floor((double(t) + 0.5) * fps.num / (double(fps.den) * kSecond)));
 }
 inline Time frameToTime(int64_t f, Rational fps) {
     return Time(std::llround(double(f) * fps.den * kSecond / fps.num));

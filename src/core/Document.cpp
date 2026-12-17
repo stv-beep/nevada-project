@@ -1,4 +1,4 @@
-#include "core/Document.h"
+﻿#include "core/Document.h"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -261,6 +261,58 @@ void Document::trimEndToCursor() {
                 e.length = c - e.start;
                 e.fadeOut = std::min(e.fadeOut, e.length);
             }
+    commit();
+}
+
+std::vector<Event> Document::edgePreview(int id, Edge edge, Time target) {
+    const Event* source = findEvent(id);
+    if (!source) return {};
+    if (edge == Edge::FadeIn || edge == Edge::FadeOut) {
+        Event e = *source;
+        Time at = std::clamp(snap(target), e.start, e.end());
+        if (edge == Edge::FadeIn) e.fadeIn = at - e.start;
+        else e.fadeOut = e.end() - at;
+        if (e.fadeIn == source->fadeIn && e.fadeOut == source->fadeOut) return {};
+        return {e};
+    }
+    const bool left = edge == Edge::Start;
+    const Time boundary = left ? source->start : source->end();
+    Time delta = snap(target) - boundary;
+    std::vector<Event> result;
+    for (const auto& track : data.tracks) for (const auto& e : track.events) {
+        if (e.id != id && (ignoreGrouping || !source->groupId ||
+            e.groupId != source->groupId || (left ? e.start : e.end()) != boundary)) continue;
+        const auto* media = data.findMedia(e.mediaId);
+        if (!media) return {};
+        Time minimum = std::min(e.length, frameTime());
+        if (left) {
+            Time available = media->isImage ? e.start : std::min(e.start, e.offset);
+            delta = std::clamp(delta, -available, e.length - minimum);
+        } else {
+            delta = std::max(delta, minimum - e.length);
+            if (!media->isImage)
+                delta = std::min(delta, std::max<Time>(0, snap(media->duration) - e.offset - e.length));
+        }
+        result.push_back(e);
+    }
+    if (!delta) return {};
+    for (auto& e : result) {
+        if (left) {
+            e.start += delta;
+            e.offset = std::max<Time>(0, e.offset + delta);
+            e.length -= delta;
+        } else e.length += delta;
+        e.fadeIn = std::min(e.fadeIn, e.length);
+        e.fadeOut = std::min(e.fadeOut, e.length);
+    }
+    return result;
+}
+
+void Document::editEdge(int id, Edge edge, Time target) {
+    auto changes = edgePreview(id, edge, target);
+    if (changes.empty()) return;
+    checkpoint(edge == Edge::Start || edge == Edge::End ? "Recorte" : "Fundido");
+    for (const auto& event : changes) *findEvent(event.id) = event;
     commit();
 }
 

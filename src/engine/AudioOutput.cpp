@@ -32,10 +32,11 @@ bool AudioOutput::start(int sampleRate, FillFn fill) {
 }
 
 void AudioOutput::stop() {
-    if (!m_running && !m_thread.joinable()) return;
+    if (!m_running && !m_thread.joinable()) { m_fill = {}; return; }
     m_running = false;
     if (m_event) SetEvent(HANDLE(m_event));
     if (m_thread.joinable()) m_thread.join();
+    m_fill = {};
     if (m_event) CloseHandle(HANDLE(m_event));
     m_event = nullptr;
 }

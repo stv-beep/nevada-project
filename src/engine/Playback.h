@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "core/Project.h"
 #include "engine/AudioOutput.h"
 #include <QObject>
@@ -41,12 +41,14 @@ private:
     std::atomic<bool> m_quit{false};
     std::atomic<bool> m_playing{false};
     std::atomic<bool> m_hwChanged{false};
+    std::atomic<uint64_t> m_generation{0};
+    std::atomic<int> m_pending{0};
     bool m_hw = true;
 
     ProjectSnapshot m_project;
     int m_pw = 960, m_ph = 540;
     Time m_requested = -1;
-    bool m_dirty = false;
+    bool m_dirty = false, m_reset = false;
 
     // clock
     QElapsedTimer m_clock;

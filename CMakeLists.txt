@@ -1,5 +1,5 @@
-cmake_minimum_required(VERSION 3.16)
-project(Nevada VERSION 0.1.0 LANGUAGES C CXX)
+﻿cmake_minimum_required(VERSION 3.16)
+project(Nevada VERSION 0.3.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,8 +20,8 @@ foreach(lib avformat avcodec avutil swscale swresample)
 endforeach()
 
 set(SOURCES
-    src/main.cpp
-    src/core/Types.h
+    src/main.cpp src/ui/TimelineWidget.cpp src/ui/Waveforms.cpp src/ui/MainWindow.cpp
+    src/core/Types.h src/core/Document.cpp src/core/Document.h
     src/core/Project.h          src/core/Project.cpp
     src/media/MediaProbe.h      src/media/MediaProbe.cpp
     src/media/VideoDecoder.h    src/media/VideoDecoder.cpp
@@ -32,12 +32,8 @@ set(SOURCES
     src/engine/Playback.h       src/engine/Playback.cpp
     src/engine/Renderer.h       src/engine/Renderer.cpp
     src/ui/Theme.h              src/ui/Theme.cpp
-    src/ui/MainWindow.h         src/ui/MainWindow.cpp
-    src/ui/TimelineWidget.h     src/ui/TimelineWidget.cpp
     src/ui/PreviewWidget.h      src/ui/PreviewWidget.cpp
     src/ui/MediaPoolWidget.h    src/ui/MediaPoolWidget.cpp
-    src/ui/RenderDialog.h       src/ui/RenderDialog.cpp
-    src/ui/ProjectDialog.h      src/ui/ProjectDialog.cpp
 )
 
 add_executable(Nevada WIN32 ${SOURCES})

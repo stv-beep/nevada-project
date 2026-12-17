@@ -1,9 +1,10 @@
-#pragma once
+﻿#pragma once
 #include "core/Project.h"
 #include "media/VideoDecoder.h"
 #include <QImage>
 #include <QRect>
 #include <map>
+#include <QFuture>
 #include <memory>
 #include <vector>
 
@@ -26,23 +27,31 @@ public:
 
     QImage compose(const ProjectData& p, Time t, int w, int h);
 
+    // Directly composite full-frame NV12 sources into an encoder buffer.
+    bool composeNV12(const std::vector<Layer>& layers, Time t, AVFrame* dst);
+
     // Decoded source frame for a layer (for zero-copy render fast path).
     AVFrame* decodedFrame(const Layer& l, Time t);
     VideoDecoder* lastDecoder() { return m_lastDecoder; }
 
+    void setSmoothGaps(bool enabled) { m_smoothGaps=enabled; }
+    void preload(const ProjectData& p, Time t);
     void clearCache();
     void setHardwareDecode(bool hw) { if (hw != m_hw) { m_hw = hw; clearCache(); } }
 
 private:
     struct PooledDecoder {
-        std::unique_ptr<VideoDecoder> dec;
+        std::shared_ptr<VideoDecoder> dec;
         Time lastPos = -1;
         uint64_t lastUse = 0;
     };
     VideoDecoder* acquire(const MediaInfo& m, Time srcTime);
     QImage imageFor(const MediaInfo& m, int w, int h);
 
+    QFuture<std::shared_ptr<VideoDecoder>> m_preload;
+    int m_preloadId = 0;
     bool m_hw;
+    bool m_smoothGaps=false;
     uint64_t m_stamp = 0;
     std::map<int, std::vector<PooledDecoder>> m_pool;  // by media id
     std::map<int, QImage> m_imageCache;                // by media id (original)

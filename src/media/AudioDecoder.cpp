@@ -126,7 +126,7 @@ void AudioDecoder::read(int64_t pos, int frames, float* out) {
         out[i * 2 + 1] = m_fifo[size_t(idx) * 2 + 1];
     }
     // drop consumed data (keep a little history for tiny rewinds)
-    int64_t consumedTo = pos + frames - m_fifoStart - 256;
+    int64_t consumedTo = std::min(fifoFrames, pos + frames - m_fifoStart - 256);
     if (consumedTo > 48000) {
         m_fifo.erase(m_fifo.begin(), m_fifo.begin() + size_t(consumedTo) * 2);
         m_fifoStart += consumedTo;

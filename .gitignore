@@ -2,3 +2,7 @@
 /build/
 *.msi
 *.user
+/projects
+*.nevada
+*.nev
+*.mp4

@@ -1,0 +1,28 @@
+﻿#pragma once
+#include "core/Document.h"
+#include "engine/Playback.h"
+#include <QMainWindow>
+class MediaPoolWidget;
+class PreviewWidget;
+class TimelineWidget;
+
+class MainWindow : public QMainWindow {
+    Document d;
+    PlaybackEngine player;
+    MediaPoolWidget* pool;
+    PreviewWidget* preview;
+    TimelineWidget* timeline;
+    QTimer* timer;
+    Time playStart=0;
+    void play(double speed);
+    void stop(bool rewind=false);
+    void refresh();
+    void importMedia(QStringList files,Time at=-1,int track=0);
+    bool save(bool choose=false);
+    bool confirmClose();
+    void open();
+    void render();
+    void closeEvent(QCloseEvent*) override;
+public:
+    MainWindow();
+};
