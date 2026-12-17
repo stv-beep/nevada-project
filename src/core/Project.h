@@ -1,0 +1,106 @@
+#pragma once
+#include "core/Types.h"
+#include <QString>
+#include <QJsonObject>
+#include <vector>
+#include <memory>
+
+enum class TrackType { Video, Audio };
+
+struct MediaInfo {
+    int id = 0;
+    QString path;
+    bool hasVideo = false;
+    bool hasAudio = false;
+    bool isImage = false;
+    Time duration = 0;
+    int width = 0, height = 0;
+    Rational fps{0, 1};
+    int sampleRate = 0;
+    int channels = 0;
+    QString videoCodec, audioCodec;
+    QString fileName() const;
+};
+
+struct Event {
+    int id = 0;
+    int mediaId = 0;
+    Time start = 0;      // position on timeline
+    Time length = 0;     // duration on timeline
+    Time offset = 0;     // in-point inside the source media
+    Time fadeIn = 0;
+    Time fadeOut = 0;
+    double gain = 1.0;   // opacity (video) or volume (audio)
+    int groupId = 0;     // events sharing groupId move together (A/V link)
+    bool selected = false;
+    Time end() const { return start + length; }
+};
+
+struct Track {
+    int id = 0;
+    TrackType type = TrackType::Video;
+    QString name;
+    bool mute = false;
+    bool solo = false;
+    double level = 1.0;  // composite level (video) / volume (audio)
+    int height = 72;     // UI height in pixels
+    std::vector<Event> events;
+};
+
+struct Marker {
+    Time time = 0;
+    QString name;
+};
+
+struct ProjectData {
+    int width = 1920;
+    int height = 1080;
+    Rational fps{60, 1};
+    int sampleRate = 48000;
+    std::vector<MediaInfo> media;
+    std::vector<Track> tracks;
+    std::vector<Marker> markers;
+    int nextId = 1;
+
+    int newId() { return nextId++; }
+    const MediaInfo* findMedia(int id) const;
+    Track* findTrack(int id);
+    Time duration() const;
+
+    QJsonObject toJson() const;
+    static ProjectData fromJson(const QJsonObject& o);
+};
+
+using ProjectSnapshot = std::shared_ptr<const ProjectData>;
+
+// Undo stack based on full snapshots: robust and cheap for a project model this size.
+class UndoStack {
+public:
+    void push(const ProjectData& before, const QString& label) {
+        m_undo.push_back({before, label});
+        if (m_undo.size() > 200) m_undo.erase(m_undo.begin());
+        m_redo.clear();
+    }
+    bool canUndo() const { return !m_undo.empty(); }
+    bool canRedo() const { return !m_redo.empty(); }
+    bool undo(ProjectData& current) {
+        if (m_undo.empty()) return false;
+        m_redo.push_back({current, m_undo.back().label});
+        current = m_undo.back().data;
+        m_undo.pop_back();
+        return true;
+    }
+    bool redo(ProjectData& current) {
+        if (m_redo.empty()) return false;
+        m_undo.push_back({current, m_redo.back().label});
+        current = m_redo.back().data;
+        m_redo.pop_back();
+        return true;
+    }
+    QString undoLabel() const { return m_undo.empty() ? QString() : m_undo.back().label; }
+    QString redoLabel() const { return m_redo.empty() ? QString() : m_redo.back().label; }
+    void clear() { m_undo.clear(); m_redo.clear(); }
+private:
+    struct Entry { ProjectData data; QString label; };
+    std::vector<Entry> m_undo, m_redo;
+};

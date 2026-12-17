@@ -1,0 +1,133 @@
+#include "core/Project.h"
+#include <QFileInfo>
+#include <QJsonArray>
+#include <algorithm>
+
+QString MediaInfo::fileName() const { return QFileInfo(path).fileName(); }
+
+const MediaInfo* ProjectData::findMedia(int id) const {
+    for (const auto& m : media)
+        if (m.id == id) return &m;
+    return nullptr;
+}
+
+Track* ProjectData::findTrack(int id) {
+    for (auto& t : tracks)
+        if (t.id == id) return &t;
+    return nullptr;
+}
+
+Time ProjectData::duration() const {
+    Time d = 0;
+    for (const auto& t : tracks)
+        for (const auto& e : t.events) d = std::max(d, e.end());
+    return d;
+}
+
+static QJsonValue t2j(Time t) { return QJsonValue(double(t)); }
+static Time j2t(const QJsonValue& v) { return Time(v.toDouble()); }
+
+QJsonObject ProjectData::toJson() const {
+    QJsonObject o;
+    o["format"] = "nevada-project";
+    o["version"] = 1;
+    o["width"] = width;
+    o["height"] = height;
+    o["fpsNum"] = fps.num;
+    o["fpsDen"] = fps.den;
+    o["sampleRate"] = sampleRate;
+    o["nextId"] = nextId;
+    QJsonArray ma;
+    for (const auto& m : media) {
+        QJsonObject j;
+        j["id"] = m.id;
+        j["path"] = m.path;
+        ma.append(j);
+    }
+    o["media"] = ma;
+    QJsonArray ta;
+    for (const auto& t : tracks) {
+        QJsonObject j;
+        j["id"] = t.id;
+        j["type"] = t.type == TrackType::Video ? "video" : "audio";
+        j["name"] = t.name;
+        j["mute"] = t.mute;
+        j["solo"] = t.solo;
+        j["level"] = t.level;
+        j["height"] = t.height;
+        QJsonArray ea;
+        for (const auto& e : t.events) {
+            QJsonObject k;
+            k["id"] = e.id;
+            k["media"] = e.mediaId;
+            k["start"] = t2j(e.start);
+            k["length"] = t2j(e.length);
+            k["offset"] = t2j(e.offset);
+            k["fadeIn"] = t2j(e.fadeIn);
+            k["fadeOut"] = t2j(e.fadeOut);
+            k["gain"] = e.gain;
+            k["group"] = e.groupId;
+            ea.append(k);
+        }
+        j["events"] = ea;
+        ta.append(j);
+    }
+    o["tracks"] = ta;
+    QJsonArray mk;
+    for (const auto& m : markers) {
+        QJsonObject j;
+        j["time"] = t2j(m.time);
+        j["name"] = m.name;
+        mk.append(j);
+    }
+    o["markers"] = mk;
+    return o;
+}
+
+ProjectData ProjectData::fromJson(const QJsonObject& o) {
+    ProjectData p;
+    p.width = o["width"].toInt(1920);
+    p.height = o["height"].toInt(1080);
+    p.fps = {o["fpsNum"].toInt(60), o["fpsDen"].toInt(1)};
+    p.sampleRate = o["sampleRate"].toInt(48000);
+    p.nextId = o["nextId"].toInt(1);
+    for (const auto& v : o["media"].toArray()) {
+        MediaInfo m;
+        m.id = v.toObject()["id"].toInt();
+        m.path = v.toObject()["path"].toString();
+        p.media.push_back(m);  // metadata is re-probed by the caller
+    }
+    for (const auto& v : o["tracks"].toArray()) {
+        QJsonObject j = v.toObject();
+        Track t;
+        t.id = j["id"].toInt();
+        t.type = j["type"].toString() == "audio" ? TrackType::Audio : TrackType::Video;
+        t.name = j["name"].toString();
+        t.mute = j["mute"].toBool();
+        t.solo = j["solo"].toBool();
+        t.level = j["level"].toDouble(1.0);
+        t.height = j["height"].toInt(72);
+        for (const auto& ev : j["events"].toArray()) {
+            QJsonObject k = ev.toObject();
+            Event e;
+            e.id = k["id"].toInt();
+            e.mediaId = k["media"].toInt();
+            e.start = j2t(k["start"]);
+            e.length = j2t(k["length"]);
+            e.offset = j2t(k["offset"]);
+            e.fadeIn = j2t(k["fadeIn"]);
+            e.fadeOut = j2t(k["fadeOut"]);
+            e.gain = k["gain"].toDouble(1.0);
+            e.groupId = k["group"].toInt();
+            t.events.push_back(e);
+        }
+        p.tracks.push_back(t);
+    }
+    for (const auto& v : o["markers"].toArray()) {
+        Marker m;
+        m.time = j2t(v.toObject()["time"]);
+        m.name = v.toObject()["name"].toString();
+        p.markers.push_back(m);
+    }
+    return p;
+}

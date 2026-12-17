@@ -1,0 +1,419 @@
+#include "core/Document.h"
+#include <algorithm>
+#include <map>
+#include <set>
+
+Document::Document(QObject* parent) : QObject(parent) { resetNew(); }
+
+void Document::resetNew() {
+    data = ProjectData();
+    Track v;
+    v.id = data.newId();
+    v.type = TrackType::Video;
+    v.name = "Video 1";
+    Track a;
+    a.id = data.newId();
+    a.type = TrackType::Audio;
+    a.name = "Audio 1";
+    data.tracks = {v, a};
+    undo.clear();
+    filePath.clear();
+    modified = false;
+    cursor = 0;
+    loopStart = loopEnd = 0;
+    selectedTrackId = v.id;
+    m_clipboard.clear();
+}
+
+void Document::checkpoint(const QString& label) {
+    undo.push(data, label);
+    modified = true;
+}
+
+void Document::commit() {
+    sortEvents();
+    emit changed();
+    emit stateChanged();
+}
+
+void Document::setCursor(Time t) {
+    t = std::max<Time>(0, t);
+    if (t == cursor) return;
+    cursor = t;
+    emit cursorChanged(t);
+}
+
+void Document::setLoop(Time a, Time b) {
+    if (a > b) std::swap(a, b);
+    loopStart = std::max<Time>(0, a);
+    loopEnd = std::max<Time>(0, b);
+    emit loopChanged();
+}
+
+void Document::sortEvents() {
+    for (auto& t : data.tracks)
+        std::stable_sort(t.events.begin(), t.events.end(),
+                         [](const Event& a, const Event& b) { return a.start < b.start; });
+}
+
+Event* Document::findEvent(int eventId, Track** track) {
+    for (auto& t : data.tracks)
+        for (auto& e : t.events)
+            if (e.id == eventId) {
+                if (track) *track = &t;
+                return &e;
+            }
+    return nullptr;
+}
+
+int Document::selectedCount() const {
+    int n = 0;
+    for (const auto& t : data.tracks)
+        for (const auto& e : t.events) n += e.selected ? 1 : 0;
+    return n;
+}
+
+void Document::selectWithGroup(int eventId, bool additive) {
+    Event* ev = findEvent(eventId);
+    if (!ev) return;
+    if (!additive) deselectAll();
+    bool sel = additive ? !ev->selected : true;
+    int g = ev->groupId;
+    for (auto& t : data.tracks)
+        for (auto& e : t.events)
+            if (e.id == eventId || (!ignoreGrouping && g != 0 && e.groupId == g)) e.selected = sel;
+    emit changed();
+}
+
+void Document::addTrack(TrackType type) {
+    checkpoint(type == TrackType::Video ? "Insert Video Track" : "Insert Audio Track");
+    Track t;
+    t.id = data.newId();
+    t.type = type;
+    int n = 1;
+    for (const auto& x : data.tracks) n += x.type == type ? 1 : 0;
+    t.name = QString(type == TrackType::Video ? "Video %1" : "Audio %1").arg(n);
+    if (type == TrackType::Video) {
+        // VEGAS inserts new video tracks at the top
+        data.tracks.insert(data.tracks.begin(), t);
+    } else {
+        data.tracks.push_back(t);
+    }
+    selectedTrackId = t.id;
+    commit();
+}
+
+void Document::deleteSelectedTrack() {
+    auto it = std::find_if(data.tracks.begin(), data.tracks.end(),
+                           [&](const Track& t) { return t.id == selectedTrackId; });
+    if (it == data.tracks.end()) return;
+    checkpoint("Delete Track");
+    data.tracks.erase(it);
+    selectedTrackId = data.tracks.empty() ? 0 : data.tracks.front().id;
+    commit();
+}
+
+int Document::addMediaToTimeline(int mediaId, Time at, int preferredTrackId) {
+    const MediaInfo* m = data.findMedia(mediaId);
+    if (!m) return 0;
+    MediaInfo media = *m;
+    checkpoint("Add Media");
+    deselectAll();
+    auto findTrack = [&](TrackType type) -> Track* {
+        Track* pref = data.findTrack(preferredTrackId);
+        if (pref && pref->type == type) return pref;
+        for (auto& t : data.tracks)
+            if (t.type == type) return &t;
+        Track t;
+        t.id = data.newId();
+        t.type = type;
+        t.name = type == TrackType::Video ? "Video 1" : "Audio 1";
+        if (type == TrackType::Video) data.tracks.insert(data.tracks.begin(), t);
+        else data.tracks.push_back(t);
+        return data.findTrack(t.id);
+    };
+    Time len = media.isImage ? 5 * kSecond : media.duration;
+    len = std::max(frameTime(), snap(len));
+    at = snap(at);
+    int group = (media.hasVideo && media.hasAudio) ? data.newId() : 0;
+    if (media.hasVideo) {
+        Track* vt = findTrack(TrackType::Video);
+        Event e;
+        e.id = data.newId();
+        e.mediaId = mediaId;
+        e.start = at;
+        e.length = len;
+        e.groupId = group;
+        e.selected = true;
+        vt->events.push_back(e);
+    }
+    if (media.hasAudio && !media.isImage) {
+        Track* atr = findTrack(TrackType::Audio);
+        Event e;
+        e.id = data.newId();
+        e.mediaId = mediaId;
+        e.start = at;
+        e.length = len;
+        e.groupId = group;
+        e.selected = true;
+        atr->events.push_back(e);
+    }
+    commit();
+    return group;
+}
+
+void Document::splitAtCursor() {
+    Time c = snap(cursor);
+    bool anySel = false;
+    for (const auto& t : data.tracks)
+        for (const auto& e : t.events)
+            if (e.selected && c > e.start && c < e.end()) anySel = true;
+    bool any = false;
+    for (const auto& t : data.tracks)
+        for (const auto& e : t.events)
+            if (c > e.start && c < e.end() && (!anySel || e.selected)) any = true;
+    if (!any) return;
+    checkpoint("Split");
+    std::map<int, int> newGroups;
+    for (auto& t : data.tracks) {
+        std::vector<Event> added;
+        for (auto& e : t.events) {
+            if (!(c > e.start && c < e.end()) || (anySel && !e.selected)) continue;
+            Event right = e;
+            right.id = data.newId();
+            Time cut = c - e.start;
+            right.start = c;
+            right.offset = e.offset + cut;
+            right.length = e.length - cut;
+            right.fadeIn = 0;
+            e.length = cut;
+            e.fadeOut = 0;
+            if (e.groupId) {
+                auto it = newGroups.find(e.groupId);
+                if (it == newGroups.end()) it = newGroups.emplace(e.groupId, data.newId()).first;
+                right.groupId = it->second;
+            }
+            e.selected = false;
+            right.selected = true;
+            added.push_back(right);
+        }
+        for (auto& a : added) t.events.push_back(a);
+    }
+    commit();
+}
+
+void Document::rippleAfter(const std::vector<std::pair<int, Time>>& cuts) {
+    // cuts: (trackId, removedRangeEnd) with length encoded below
+    (void)cuts;
+}
+
+void Document::deleteSelected() {
+    if (selectedCount() == 0) return;
+    checkpoint("Delete");
+    for (auto& t : data.tracks) {
+        std::vector<std::pair<Time, Time>> removed;  // (start, length)
+        for (const auto& e : t.events)
+            if (e.selected) removed.push_back({e.start, e.length});
+        t.events.erase(std::remove_if(t.events.begin(), t.events.end(), [](const Event& e) { return e.selected; }),
+                       t.events.end());
+        if (autoRipple) {
+            std::sort(removed.begin(), removed.end(),
+                      [](const std::pair<Time, Time>& a, const std::pair<Time, Time>& b) { return a.first > b.first; });
+            for (const auto& r : removed)
+                for (auto& e : t.events)
+                    if (e.start >= r.first + r.second) e.start -= r.second;
+        }
+    }
+    commit();
+}
+
+void Document::trimStartToCursor() {
+    Time c = snap(cursor);
+    bool any = false;
+    for (auto& t : data.tracks)
+        for (auto& e : t.events)
+            if (e.selected && c > e.start && c < e.end()) any = true;
+    if (!any) return;
+    checkpoint("Trim Start");
+    for (auto& t : data.tracks)
+        for (auto& e : t.events)
+            if (e.selected && c > e.start && c < e.end()) {
+                Time d = c - e.start;
+                e.start = c;
+                e.offset += d;
+                e.length -= d;
+                e.fadeIn = std::min(e.fadeIn, e.length);
+            }
+    commit();
+}
+
+void Document::trimEndToCursor() {
+    Time c = snap(cursor);
+    bool any = false;
+    for (auto& t : data.tracks)
+        for (auto& e : t.events)
+            if (e.selected && c > e.start && c < e.end()) any = true;
+    if (!any) return;
+    checkpoint("Trim End");
+    for (auto& t : data.tracks)
+        for (auto& e : t.events)
+            if (e.selected && c > e.start && c < e.end()) {
+                e.length = c - e.start;
+                e.fadeOut = std::min(e.fadeOut, e.length);
+            }
+    commit();
+}
+
+void Document::trimToLoop() {
+    if (!hasLoop() || selectedCount() == 0) return;
+    checkpoint("Trim");
+    for (auto& t : data.tracks) {
+        for (auto& e : t.events) {
+            if (!e.selected) continue;
+            Time a = std::max(e.start, loopStart), b = std::min(e.end(), loopEnd);
+            if (b <= a) { e.length = 0; continue; }
+            e.offset += a - e.start;
+            e.start = a;
+            e.length = b - a;
+            e.fadeIn = std::min(e.fadeIn, e.length);
+            e.fadeOut = std::min(e.fadeOut, e.length);
+        }
+        t.events.erase(std::remove_if(t.events.begin(), t.events.end(), [](const Event& e) { return e.length <= 0; }),
+                       t.events.end());
+    }
+    commit();
+}
+
+void Document::selectAll() {
+    for (auto& t : data.tracks)
+        for (auto& e : t.events) e.selected = true;
+    emit changed();
+}
+
+void Document::deselectAll() {
+    for (auto& t : data.tracks)
+        for (auto& e : t.events) e.selected = false;
+}
+
+void Document::groupSelected() {
+    if (selectedCount() < 2) return;
+    checkpoint("Group");
+    int g = data.newId();
+    for (auto& t : data.tracks)
+        for (auto& e : t.events)
+            if (e.selected) e.groupId = g;
+    commit();
+}
+
+void Document::ungroupSelected() {
+    if (selectedCount() == 0) return;
+    checkpoint("Remove From Group");
+    for (auto& t : data.tracks)
+        for (auto& e : t.events)
+            if (e.selected) e.groupId = 0;
+    commit();
+}
+
+void Document::moveSelectedBy(Time delta) {
+    if (selectedCount() == 0) return;
+    checkpoint("Move");
+    for (auto& t : data.tracks)
+        for (auto& e : t.events)
+            if (e.selected) e.start = std::max<Time>(0, e.start + delta);
+    commit();
+}
+
+void Document::addMarker() {
+    checkpoint("Insert Marker");
+    Marker m;
+    m.time = snap(cursor);
+    m.name = QString::number(data.markers.size() + 1);
+    data.markers.push_back(m);
+    std::sort(data.markers.begin(), data.markers.end(),
+              [](const Marker& a, const Marker& b) { return a.time < b.time; });
+    commit();
+}
+
+void Document::copySelected() {
+    m_clipboard.clear();
+    for (int i = 0; i < int(data.tracks.size()); ++i)
+        for (const auto& e : data.tracks[i].events)
+            if (e.selected) m_clipboard.push_back({i, data.tracks[i].type, e});
+}
+
+void Document::cutSelected() {
+    copySelected();
+    deleteSelected();
+}
+
+void Document::paste() {
+    if (m_clipboard.empty()) return;
+    checkpoint("Paste");
+    deselectAll();
+    Time minStart = m_clipboard.front().ev.start;
+    for (const auto& c : m_clipboard) minStart = std::min(minStart, c.ev.start);
+    Time c0 = snap(cursor);
+    std::map<int, int> groupMap;
+    Time maxEnd = c0;
+    for (const auto& c : m_clipboard) {
+        int ti = c.trackOffset;
+        if (ti >= int(data.tracks.size()) || data.tracks[ti].type != c.type) {
+            ti = -1;
+            for (int i = 0; i < int(data.tracks.size()); ++i)
+                if (data.tracks[i].type == c.type) { ti = i; break; }
+        }
+        if (ti < 0) continue;
+        Event e = c.ev;
+        e.id = data.newId();
+        e.start = c0 + (c.ev.start - minStart);
+        e.selected = true;
+        if (e.groupId) {
+            auto it = groupMap.find(e.groupId);
+            if (it == groupMap.end()) it = groupMap.emplace(e.groupId, data.newId()).first;
+            e.groupId = it->second;
+        }
+        maxEnd = std::max(maxEnd, e.end());
+        data.tracks[ti].events.push_back(e);
+    }
+    commit();
+    setCursor(maxEnd);  // VEGAS moves the cursor to the end of the pasted events
+}
+
+void Document::undoEdit() {
+    if (undo.undo(data)) { modified = true; commit(); }
+}
+
+void Document::redoEdit() {
+    if (undo.redo(data)) { modified = true; commit(); }
+}
+
+static std::set<Time> editPoints(const Document& d) {
+    std::set<Time> pts;
+    pts.insert(0);
+    for (const auto& t : d.data.tracks)
+        for (const auto& e : t.events) {
+            pts.insert(e.start);
+            pts.insert(e.end());
+        }
+    for (const auto& m : d.data.markers) pts.insert(m.time);
+    if (d.hasLoop()) {
+        pts.insert(d.loopStart);
+        pts.insert(d.loopEnd);
+    }
+    return pts;
+}
+
+Time Document::prevEditPoint(Time t) const {
+    auto pts = editPoints(*this);
+    Time best = 0;
+    for (Time p : pts)
+        if (p < t) best = p;
+    return best;
+}
+
+Time Document::nextEditPoint(Time t) const {
+    auto pts = editPoints(*this);
+    for (Time p : pts)
+        if (p > t) return p;
+    return t;
+}

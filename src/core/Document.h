@@ -1,0 +1,76 @@
+#pragma once
+#include "core/Project.h"
+#include <QObject>
+
+// Owns the project being edited, undo history and editing state
+// (cursor, loop region, snapping...). All edits go through here.
+class Document : public QObject {
+    Q_OBJECT
+public:
+    explicit Document(QObject* parent = nullptr);
+
+    ProjectData data;
+    UndoStack undo;
+    QString filePath;
+    bool modified = false;
+
+    // editing state
+    Time cursor = 0;
+    Time loopStart = 0, loopEnd = 0;
+    bool loopPlayback = false;
+    bool snapping = true;
+    bool autoRipple = false;
+    bool ignoreGrouping = false;
+    int selectedTrackId = 0;
+
+    Time frameTime() const { return frameToTime(1, data.fps); }
+    Time snap(Time t) const { return snapToFrame(t, data.fps); }
+    bool hasLoop() const { return loopEnd > loopStart; }
+
+    // Call before mutating `data` (records undo), then call commit().
+    void checkpoint(const QString& label);
+    void commit();             // notifies listeners that `data` changed
+    void setCursor(Time t);
+    void setLoop(Time a, Time b);
+    void resetNew();
+
+    // ---- editing commands (VEGAS semantics) ----
+    void addTrack(TrackType type);
+    void deleteSelectedTrack();
+    int addMediaToTimeline(int mediaId, Time at, int preferredTrackId);  // returns group id
+    void splitAtCursor();                 // S
+    void deleteSelected();                // Delete
+    void trimStartToCursor();             // Alt+[
+    void trimEndToCursor();               // Alt+]
+    void trimToLoop();                    // Ctrl+T
+    void selectAll();                     // Ctrl+A
+    void deselectAll();
+    void groupSelected();                 // G
+    void ungroupSelected();               // U
+    void moveSelectedBy(Time delta);      // numpad 4/6
+    void addMarker();                     // M
+    void copySelected();                  // Ctrl+C
+    void cutSelected();                   // Ctrl+X
+    void paste();                         // Ctrl+V
+    void undoEdit();
+    void redoEdit();
+
+    // navigation helpers
+    Time prevEditPoint(Time t) const;
+    Time nextEditPoint(Time t) const;
+    int selectedCount() const;
+    void selectWithGroup(int eventId, bool additive);
+    Event* findEvent(int eventId, Track** track = nullptr);
+
+signals:
+    void changed();          // project data changed
+    void cursorChanged(Time t);
+    void loopChanged();
+    void stateChanged();     // snapping/ripple/etc toggles or undo availability
+
+private:
+    void sortEvents();
+    void rippleAfter(const std::vector<std::pair<int, Time>>& cuts);
+    struct ClipItem { int trackOffset; TrackType type; Event ev; };
+    std::vector<ClipItem> m_clipboard;
+};
