@@ -2,6 +2,11 @@
 #include "core/Document.h"
 #include "engine/Playback.h"
 #include <QMainWindow>
+#include <QLockFile>
+#include "media/ProxyQueue.h"
+class QLabel;
+class QComboBox;
+class QCheckBox;
 class MediaPoolWidget;
 class PreviewWidget;
 class TimelineWidget;
@@ -13,6 +18,18 @@ class MainWindow : public QMainWindow {
     PreviewWidget* preview;
     TimelineWidget* timeline;
     QTimer* timer;
+    QComboBox *quality,*canvas,*framing;
+    QCheckBox* useProxies;
+    QLabel *proxyStatus,*fpsLabel;
+    QElapsedTimer fpsClock;
+    QString storage,recoveryFile;
+    std::unique_ptr<QLockFile> sessionLock;
+    ProxyQueue proxies;
+    bool pendingBackup=false;
+    void updatePreview();
+    void autosave();
+    void clearBackup();
+    void loadProject(QString path,bool recovery=false);
     Time playStart=0;
     void play(double speed);
     void stop(bool rewind=false);
@@ -25,4 +42,5 @@ class MainWindow : public QMainWindow {
     void closeEvent(QCloseEvent*) override;
 public:
     MainWindow();
+    bool verifySession();
 };

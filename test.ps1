@@ -12,6 +12,17 @@ function Invoke-NevadaTest([string]$Arguments) {
     if ($process.ExitCode) { throw "Nevada $Arguments failed ($($process.ExitCode))" }
 }
 Invoke-NevadaTest "--ui-test input.mp4 window.png"
+$proxy=Get-ChildItem "$dir\data\proxies" -Filter *.mp4 | Select-Object -First 1
+if (!$proxy) { throw "Missing 4K proxy" }
+$streams=(& "$tools\ffprobe.exe" -v error -show_streams -of json $proxy.FullName | ConvertFrom-Json).streams
+if ($streams.Count -ne 1 -or $streams[0].width -ne 960 -or $streams[0].height -ne 540 -or $streams[0].nb_frames -ne "60") {
+    throw "Unexpected proxy format"
+}
+$backup=Get-ChildItem "$dir\data\recovery" -Filter *.nevada | Select-Object -First 1
+$project=Get-Content $backup.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($project.tracks.Count -ne 2 -or $project.recoveryCursor -ne 500000 -or $project.media[0].path -ne "input.mp4") {
+    throw "Invalid recovery project"
+}
 Invoke-NevadaTest "--smoke-test input.mp4 output.mp4 $Encoder"
 $info = & "$tools\ffprobe.exe" -v error -show_streams -of json "$dir\output.mp4" | ConvertFrom-Json
 $v=$info.streams[0]
@@ -20,4 +31,16 @@ if ($v.width -ne 3840 -or $v.height -ne 2160 -or $v.avg_frame_rate -ne "60/1" -o
 }
 & "$tools\ffmpeg.exe" -v error -xerror -i "$dir\output.mp4" -f null -
 if ($LASTEXITCODE) { throw "Output decode failed" }
+$samples=Get-ChildItem -LiteralPath $dir -Filter 'output.mp4.*.mp4'
+if ($samples.Count -ne 6) { throw "Missing vertical or square samples" }
+foreach ($sample in $samples) {
+    if ($sample.Name -notmatch 'output\.mp4\.(\d+)x(\d+)-(\d+)\.mp4$') { throw "Unexpected sample name" }
+    $w=[int]$Matches[1]; $h=[int]$Matches[2]; $rate=[int]$Matches[3]
+    $streams=(& "$tools\ffprobe.exe" -v error -show_streams -of json $sample.FullName | ConvertFrom-Json).streams
+    $v=$streams[0]
+    if ($v.width -ne $w -or $v.height -ne $h -or $v.avg_frame_rate -ne "$rate/1" -or [int]$v.nb_frames -ne ($rate/5) -or $streams[1].codec_name -ne "aac") {
+        throw "Unexpected format in $sample"
+    }
+    Write-Host "OK ${w}x${h} $rate fps + AAC"
+}
 Write-Host "OK 3840x2160 60 fps + AAC ($Encoder) -> $dir"

@@ -19,7 +19,7 @@ public:
     VideoDecoder(const VideoDecoder&) = delete;
     VideoDecoder& operator=(const VideoDecoder&) = delete;
 
-    bool open(const QString& path, bool hwAccel);
+    bool open(const QString& path, bool hwAccel, int threads=0);
     void close();
     bool isOpen() const { return m_fmt != nullptr; }
     bool usingHardware() const { return m_hwActive; }
@@ -27,6 +27,7 @@ public:
     // Returns the decoded (software) frame that covers source time t.
     // The frame stays valid until the next call. nullptr on failure.
     AVFrame* decodedFrameAt(Time t);
+    void setSeekThreshold(Time gap){m_seekThreshold=gap;}
 
     // Convenience: decoded frame scaled to w x h as QImage (Format_ARGB32).
     QImage frameAt(Time t, int w, int h);
@@ -67,5 +68,6 @@ private:
     bool m_hasCur = false;
     Time m_curPts = 0;
     Time m_frameDur = 16666;
+    Time m_seekThreshold=3*kSecond;
     Time m_startTime = 0;
 };

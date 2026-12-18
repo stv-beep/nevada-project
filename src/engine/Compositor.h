@@ -18,6 +18,7 @@ public:
         const Event* event = nullptr;
         const MediaInfo* media = nullptr;
         double opacity = 1.0;
+        Framing framing;
         QRect rect;  // destination rect inside the output frame
     };
 
@@ -59,5 +60,7 @@ private:
     VideoDecoder* m_lastDecoder = nullptr;
 };
 
-QRect fitRect(int srcW, int srcH, int dstW, int dstH);
+class QPainter;
+void drawFramed(QPainter& painter,const QImage& image,QSize output,QRect fit,const Framing& framing);
+QRect fitRect(int srcW, int srcH, int dstW, int dstH, bool fill=false);
 double eventFade(const Event& e, Time t);

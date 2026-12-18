@@ -8,16 +8,47 @@ extern "C" {
 #include <libavutil/frame.h>
 }
 
-QRect fitRect(int srcW, int srcH, int dstW, int dstH) {
+QRect fitRect(int srcW, int srcH, int dstW, int dstH, bool fill) {
     if (srcW <= 0 || srcH <= 0) return QRect(0, 0, dstW, dstH);
     double sa = double(srcW) / srcH, da = double(dstW) / dstH;
-    if (std::abs(sa - da) < 0.01) return QRect(0, 0, dstW, dstH);
+    if (std::abs(sa-da)<0.01) return QRect(0, 0, dstW, dstH);
+    if(fill){
+        // Keep the entire canvas covered, even after rounding to even pixels.
+        int w=dstW,h=dstH;
+        if(sa>da) w=2*int(std::ceil(dstH*sa/2));
+        else h=2*int(std::ceil(dstW/sa/2));
+        return QRect((dstW-w)/2,(dstH-h)/2,w,h);
+    }
     int w, h;
     if (sa > da) { w = dstW; h = int(dstW / sa + 0.5); }
     else         { h = dstH; w = int(dstH * sa + 0.5); }
     w = std::max(2, w & ~1);
     h = std::max(2, h & ~1);
     return QRect((dstW - w) / 2, (dstH - h) / 2, w, h);
+}
+
+namespace {
+struct Placement { QRectF dest, visible; };
+
+Placement placement(QSize output,QRect fit,const Framing& framing){
+    using F=Framing;
+    const auto& v=framing.values;
+    double zoom=v[F::Zoom]/100.;
+    QRectF dest(0,0,fit.width()*zoom,fit.height()*zoom);
+    dest.moveCenter(QPointF(output.width()*(.5+v[F::X]/100.),output.height()*(.5+v[F::Y]/100.)));
+    auto visible=dest.adjusted(dest.width()*v[F::Left]/100.,dest.height()*v[F::Top]/100.,
+                               -dest.width()*v[F::Right]/100.,-dest.height()*v[F::Bottom]/100.);
+    return {dest,visible};
+}
+}
+
+void drawFramed(QPainter& painter,const QImage& image,QSize output,QRect fit,const Framing& framing){
+    auto [dest,visible]=placement(output,fit,framing);
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.setClipRect(visible,Qt::IntersectClip);
+    painter.drawImage(dest,image);
+    painter.restore();
 }
 
 double eventFade(const Event& e, Time t) {
@@ -45,9 +76,14 @@ std::vector<Compositor::Layer> Compositor::layersAt(const ProjectData& p, Time t
             if (!m || !m->hasVideo || m->width <= 0) return false;
             double alpha = std::clamp(e.gain * tr.level * eventFade(e,t) * weight, 0.0, 1.0);
             if (alpha <= 0.001) return false;
-            QRect rect = fitRect(m->width, m->height, w, h);
-            layers.push_back({&e, m, alpha, rect});
-            return alpha >= 0.999 && rect == QRect(0, 0, w, h);
+            QRect rect = fitRect(m->width, m->height, w, h, p.fillFrame);
+            auto framing=e.pan.empty()?Framing{}:e.framingAt(snapToFrame(e.offset+t-e.start,p.fps));
+            QRectF canvas(0,0,w,h);
+            QRectF visible=rect;
+            if(!(framing==Framing{})) visible=placement({w,h},rect,framing).visible;
+            if(!visible.intersects(canvas)) return false;
+            layers.push_back({&e, m, alpha, framing, rect});
+            return alpha >= 0.999 && visible.contains(canvas);
         };
         auto prev = std::next(top);
         Time fade = p.autoCrossfade && prev != tr.events.rend() ? overlapDuration(*prev,*top) : 0;
@@ -75,7 +111,7 @@ void Compositor::preload(const ProjectData& p, Time t) {
     auto media=p.findMedia(next->mediaId);
     if (!media || media->isImage) return;
     m_preloadId=media->id;
-    m_preload=QtConcurrent::run([path=media->path,hw=m_hw,start=next->offset]{
+    m_preload=QtConcurrent::run([path=media->videoPath(),hw=m_hw,start=next->offset]{
         auto decoder=std::make_shared<VideoDecoder>();
         if (!decoder->open(path,hw) || !decoder->decodedFrameAt(start)) decoder.reset();
         return decoder;
@@ -119,7 +155,7 @@ VideoDecoder* Compositor::acquire(const MediaInfo& m, Time srcTime) {
             }
             if (!pd.dec) {
                 pd.dec=std::make_shared<VideoDecoder>();
-                if (!pd.dec->open(m.path, m_hw)) return nullptr;
+                if (!pd.dec->open(m.videoPath(), m_hw)) return nullptr;
             }
             pool.push_back(std::move(pd));
             best = &pool.back();
@@ -171,7 +207,7 @@ void blendPlane(AVFrame* dst, int plane, AVFrame* a, AVFrame* b, double wa, doub
 bool Compositor::composeNV12(const std::vector<Layer>& layers, Time t, AVFrame* dst) {
     if (!m_hw || dst->format!=AV_PIX_FMT_NV12 || layers.empty() || layers.size()>2) return false;
     for (const auto& layer:layers) {
-        if (layer.media->isImage || layer.media->width!=dst->width || layer.media->height!=dst->height ||
+        if (!(layer.framing==Framing{}) || layer.media->isImage || layer.media->width!=dst->width || layer.media->height!=dst->height ||
             layer.rect!=QRect(0,0,dst->width,dst->height)) return false;
     }
     ++m_stamp;
@@ -219,7 +255,8 @@ QImage Compositor::compose(const ProjectData& p, Time t, int w, int h) {
     if (layers.empty()) return out;
     // Resolve both decoders on the owner thread. Each works on its own
     // codec, scaling context and output image until the join below.
-    if (layers.size()==2 && !layers[0].media->isImage && !layers[1].media->isImage &&
+    if (layers.size()==2 && layers[0].framing==Framing{} && layers[1].framing==Framing{} &&
+        !layers[0].media->isImage && !layers[1].media->isImage &&
         layers[0].opacity>=0.999 && layers[0].rect==out.rect() && layers[1].rect==out.rect()) {
         auto source=[t](const Layer& l){return l.event->offset + t - l.event->start;};
         Time ta=source(layers[0]), tb=source(layers[1]);
@@ -241,16 +278,32 @@ QImage Compositor::compose(const ProjectData& p, Time t, int w, int h) {
     QPainter painter(&out);
     for (const auto& l : layers) {
         QImage img;
+        const bool transformed=!(l.framing==Framing{}) || !out.rect().contains(l.rect);
+        // Never allocate a zoom-sized bitmap. Scale the decoded pixels into the visible canvas.
+        int iw=l.rect.width(), ih=l.rect.height();
         if (l.media->isImage) {
-            img = imageFor(*l.media, l.rect.width(), l.rect.height());
+            if(transformed){ iw=l.media->width; ih=l.media->height; }
+            img = imageFor(*l.media, iw, ih);
         } else {
             Time src = l.event->offset + (t - l.event->start);
             VideoDecoder* d = acquire(*l.media, src);
-            if (d) img = d->frameAt(src, l.rect.width(), l.rect.height());
+            if (d) {
+                if(transformed){
+                    iw=d->width();
+                    ih=d->height();
+                    // Use a stable decoder size while scrubbing at low preview resolutions.
+                    if(w<=960 && h<=540 && iw>l.rect.width() && ih>l.rect.height()){
+                        iw=l.rect.width();
+                        ih=l.rect.height();
+                    }
+                }
+                img = d->frameAt(src, iw, ih);
+            }
         }
         if (img.isNull()) continue;
         painter.setOpacity(l.opacity);
-        painter.drawImage(l.rect.topLeft(), img);
+        if(transformed) drawFramed(painter,img,out.size(),l.rect,l.framing);
+        else painter.drawImage(l.rect.topLeft(), img);
     }
     return out;
 }

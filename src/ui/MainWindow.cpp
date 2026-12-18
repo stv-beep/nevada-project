@@ -4,10 +4,18 @@
 #include "TimelineWidget.h"
 #include "media/MediaProbe.h"
 #include "engine/Renderer.h"
+#include "engine/Compositor.h"
 #include <QtWidgets>
 #include <windows.h>
 
-MainWindow::MainWindow(){
+MainWindow::MainWindow():
+    storage((QCoreApplication::arguments().contains("--ui-test")?QDir::currentPath():QCoreApplication::applicationDirPath())+"/data"),
+    proxies(storage+"/proxies"){
+    QDir().mkpath(storage+"/recovery");
+    recoveryFile=storage+"/recovery/"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".nevada";
+    sessionLock=std::make_unique<QLockFile>(recoveryFile+".lock");
+    sessionLock->setStaleLockTime(0);
+    sessionLock->tryLock();
     resize(1260,790);
     pool=new MediaPoolWidget;
     preview=new PreviewWidget;
@@ -31,6 +39,68 @@ MainWindow::MainWindow(){
     hint->setStyleSheet("padding:8px; color:#bdbdbd");
     media->addWidget(hint);
     auto monitor=panel("Vista previa",preview);
+    auto controls=new QHBoxLayout;
+    controls->setContentsMargins(6,2,6,2);
+    canvas=new QComboBox;
+    canvas->setToolTip("Formato del proyecto y de la vista previa");
+    canvas->addItem("16:9 · Horizontal",QSize(1920,1080));
+    canvas->addItem("9:16 · Shorts",QSize(1080,1920));
+    canvas->addItem("1:1 · Cuadrado",QSize(1080,1080));
+    framing=new QComboBox;
+    framing->addItems({"Ajustar","Rellenar"});
+    framing->setToolTip("Ajustar conserva la imagen completa. Rellenar recorta los bordes sin deformarla.");
+    for(auto box:{canvas,framing}){
+        box->setFocusPolicy(Qt::NoFocus);
+        controls->addWidget(box);
+    }
+    connect(canvas,qOverload<int>(&QComboBox::activated),this,[this](int index){
+        auto size=canvas->itemData(index).toSize();
+        if(size==QSize(d.data.width,d.data.height)) return;
+        stop();
+        d.checkpoint("Formato del proyecto");
+        d.data.width=size.width();
+        d.data.height=size.height();
+        d.data.fillFrame=index!=0;
+        d.commit();
+    });
+    connect(framing,qOverload<int>(&QComboBox::activated),this,[this](int index){
+        if(bool(index)==d.data.fillFrame) return;
+        stop();
+        d.checkpoint("Encuadre del proyecto");
+        d.data.fillFrame=index!=0;
+        d.commit();
+    });
+    controls->addWidget(new QLabel("Calidad"));
+    quality=new QComboBox;
+    quality->addItems({"Auto · 540p","Borrador · 360p","Vista previa · 540p","Buena · 720p","Óptima · 1080p"});
+    quality->setFocusPolicy(Qt::NoFocus);
+    controls->addWidget(quality);
+    useProxies=new QCheckBox("Proxies 4K");
+    useProxies->setChecked(true);
+    useProxies->setFocusPolicy(Qt::NoFocus);
+    useProxies->setToolTip("Generar copias ligeras para la vista previa. El render siempre usa los originales.");
+    controls->addWidget(useProxies);
+    controls->addStretch();
+    fpsLabel=new QLabel("— fps");
+    fpsLabel->setMinimumWidth(75);
+    fpsLabel->setToolTip("Fotogramas nuevos dibujados por segundo durante la reproducción");
+    controls->addWidget(fpsLabel);
+    monitor->insertLayout(1,controls);
+    proxyStatus=new QLabel;
+    statusBar()->addPermanentWidget(proxyStatus);
+    proxies.progress=[this]{proxyStatus->setText(proxies.status());};
+    proxies.changed=[this]{
+        proxies.progress();
+        if(!player.isPlaying()) updatePreview();
+        else proxyStatus->setText(proxies.status()+" · se aplicará al pausar");
+        timeline->update();
+    };
+    timeline->proxyPath=[this](const QString& path){return useProxies->isChecked()?proxies.lookup(path):QString();};
+    connect(useProxies,&QCheckBox::toggled,this,[this]{stop();refresh();});
+    connect(quality,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this]{
+        emit preview->resized();
+        updatePreview();
+    });
     auto transport=new QToolBar;
     monitor->addWidget(transport);
     auto split=new QSplitter(Qt::Vertical);
@@ -56,11 +126,20 @@ MainWindow::MainWindow(){
     };
     action(file,"Nuevo","Ctrl+N",[this]{
         if(!confirmClose()) return;
+        clearBackup();
         d.resetNew();
         d.commit();
         timeline->follow();
     });
     action(file,"Abrir","Ctrl+O",[this]{open();},toolbar);
+    action(file,"Crear copia de recuperación","",[this]{
+        pendingBackup=d.modified;
+        autosave();
+    })->setObjectName("backupNow");
+    action(file,"Recuperar autoguardado…","",[this]{
+        auto path=QFileDialog::getOpenFileName(this,"Recuperar autoguardado",storage+"/recovery","Nevada (*.nevada)");
+        if(!path.isEmpty() && confirmClose()) loadProject(path,true);
+    });
     action(file,"Guardar","Ctrl+S",[this]{save();},toolbar);
     action(file,"Guardar como…","Ctrl+Shift+S",[this]{save(true);});
     action(file,"Importar…","Ctrl+Shift+I",[this]{
@@ -82,13 +161,27 @@ MainWindow::MainWindow(){
     action(edit,"Pegar","Ctrl+V",[this]{d.paste();});
     action(edit,"Seleccionar todo","Ctrl+A",[this]{d.selectAll();});
     action(edit,"Agrupar","G",[this]{d.groupSelected();});
-    action(edit,"Desagrupar","U",[this]{d.ungroupSelected();});
+    action(edit,"Desagrupar","U",[this]{
+        statusBar()->showMessage(d.ungroupSelected()
+            ? "Clip desvinculado. Solo queda seleccionada la parte que elegiste."
+            : "Haz clic en el vídeo o audio enlazado que quieras separar.",3000);
+    });
     action(edit,"Recortar inicio","Alt+[",[this]{d.trimStartToCursor();});
     action(edit,"Recortar final","Alt+]",[this]{d.trimEndToCursor();});
     action(edit,"Recortar a selección","Ctrl+T",[this]{d.trimToLoop();});
     action(edit,"Eliminar pista activa","",[this]{d.deleteSelectedTrack();});
-    action(insert,"Pista de vídeo","Ctrl+Shift+Q",[this]{d.addTrack(TrackType::Video);});
-    action(insert,"Pista de audio","Ctrl+Q",[this]{d.addTrack(TrackType::Audio);});
+    auto addTrack=[this](TrackType type){
+        stop();
+        d.addTrack(type);
+        timeline->showTrack(d.selectedTrackId);
+        timeline->setFocus();
+    };
+    toolbar->addSeparator();
+    auto video=action(insert,"Añadir pista de vídeo","Ctrl+Shift+Q",[addTrack]{addTrack(TrackType::Video);},toolbar);
+    auto audio=action(insert,"Añadir pista de audio","Ctrl+Q",[addTrack]{addTrack(TrackType::Audio);},toolbar);
+    video->setIconText("+ Vídeo");
+    audio->setIconText("+ Audio");
+    toolbar->addSeparator();
     action(insert,"Marcador","M",[this]{d.addMarker();},toolbar);
     toolbar->addSeparator();
     auto toggle=[&](QString name,QString key,bool& flag){
@@ -160,8 +253,12 @@ MainWindow::MainWindow(){
         if(!player.isPlaying()) player.requestFrame(t);
     });
     connect(preview,&PreviewWidget::resized,this,[this]{
-        auto size=preview->videoRect().size().boundedTo(QSize(960,540));
-        size=QSize(d.data.width,d.data.height).scaled(size,Qt::KeepAspectRatio);
+        const int heights[]={540,360,540,720,1080};
+        int h=heights[quality->currentIndex()];
+        QSize limit(h*16/9,h);
+        if(d.data.width<d.data.height) limit.transpose();
+        if(quality->currentIndex()==0) limit=preview->videoRect().size().boundedTo(limit);
+        auto size=QSize(d.data.width,d.data.height).scaled(limit,Qt::KeepAspectRatio);
         player.setPreviewSize(size.width(),size.height());
         preview->setInfo(QString("Proyecto   %1 × %2   ·   %3 fps").arg(d.data.width).arg(d.data.height).arg(d.data.fps.value()),
                          QString("Vista previa   %1 × %2").arg(size.width()&~1).arg(size.height()&~1));
@@ -172,11 +269,36 @@ MainWindow::MainWindow(){
     timer=new QTimer(this);
     connect(timer,&QTimer::timeout,this,[this]{
         if(!player.isPlaying()) return;
+        if(fpsClock.elapsed()>=1000){
+            auto elapsed=fpsClock.restart();
+            double rate=preview->takePaintedFrames()*1000./std::max<qint64>(1,elapsed);
+            fpsLabel->setText(QString("%1 fps").arg(rate,0,'f',1));
+        }
         Time pos=player.position();
         if((player.speed()<0 && pos<=0)||(player.speed()>0 && pos>=d.data.duration())) stop(true);
         else d.setCursor(d.snap(pos));
     });
     timer->setInterval(25);
+    auto backupTimer=new QTimer(this);
+    connect(backupTimer,&QTimer::timeout,this,&MainWindow::autosave);
+    backupTimer->start(30000);
+    connect(&d,&Document::stateChanged,this,[this]{pendingBackup=d.modified;});
+    if(!QCoreApplication::arguments().contains("--ui-test")){
+        QDir dir(storage+"/recovery");
+        auto files=dir.entryInfoList({"*.nevada"},QDir::Files,QDir::Time);
+        for(auto recent:files){
+            if(recent.fileName().startsWith("restored-")) continue;
+            QLockFile lock(recent.absoluteFilePath()+".lock");
+            lock.setStaleLockTime(0);
+            if(!lock.tryLock()) continue;
+            QTimer::singleShot(0,this,[this,recent]{
+                if(QMessageBox::question(this,"Autoguardado disponible",
+                   "¿Abrir una copia del montaje del "+recent.lastModified().toString("dd/MM/yyyy HH:mm:ss")+"?\nTambién puedes recuperarla desde Archivo.",
+                   QMessageBox::Yes|QMessageBox::No)==QMessageBox::Yes) loadProject(recent.absoluteFilePath(),true);
+            });
+            break;
+        }
+    }
 
     d.commit();
 }
@@ -187,6 +309,8 @@ void MainWindow::play(double speed){
     Time t=d.cursor;
     if(d.loopPlayback && d.hasLoop() && (t<d.loopStart||t>=d.loopEnd)) t=d.loopStart;
     else if(speed>0 && t>=d.data.duration()) t=0;
+    preview->takePaintedFrames();
+    fpsClock.start();
     player.play(t,speed,d.loopPlayback,d.loopStart,d.loopEnd);
     timer->start();
 }
@@ -194,18 +318,25 @@ void MainWindow::play(double speed){
 void MainWindow::stop(bool rewind){
     if(!player.isPlaying()) return;
     timer->stop();
+    fpsLabel->setText("— fps");
+    proxies.progress();
     player.stop();
-    d.setCursor(rewind?playStart:d.snap(player.position()));
+    Time position=d.snap(player.position());
+    updatePreview();
+    d.setCursor(rewind?playStart:position);
     player.requestFrame(d.cursor);
 }
 
 void MainWindow::refresh(){
     setWindowTitle((d.filePath.isEmpty()?"Sin título":QFileInfo(d.filePath).fileName())+
                    (d.modified?" *":"")+"  —  Nevada "+QCoreApplication::applicationVersion());
-    player.setProject(std::make_shared<ProjectData>(d.data));
-    if(!player.isPlaying()) player.requestFrame(d.cursor);
+    proxies.sync(d.data,useProxies->isChecked());
+    proxies.progress();
+    canvas->setCurrentIndex(d.data.width==d.data.height?2:d.data.width<d.data.height?1:0);
+    framing->setCurrentIndex(d.data.fillFrame?1:0);
     preview->setProjectAspect(double(d.data.width)/d.data.height);
     emit preview->resized();
+    updatePreview();
     bool rebuild=pool->count()!=int(d.data.media.size());
     for(int i=0;!rebuild && i<pool->count();++i)
         rebuild=pool->item(i)->data(Qt::UserRole).toInt()!=d.data.media[i].id;
@@ -250,6 +381,7 @@ bool MainWindow::save(bool choose){
         QMessageBox::warning(this,"Guardar",out.errorString());
         return false;
     }
+    clearBackup();
     d.filePath=path;
     d.modified=false;
     refresh();
@@ -265,13 +397,47 @@ bool MainWindow::confirmClose(){
 }
 
 void MainWindow::closeEvent(QCloseEvent* e){
-    if(confirmClose()) e->accept(); else e->ignore();
+    if(confirmClose()){clearBackup();e->accept();} else e->ignore();
 }
 
 void MainWindow::open(){
     if(!confirmClose()) return;
     QString path=QFileDialog::getOpenFileName(this,"Abrir proyecto",QDir::currentPath(),"Nevada (*.nevada)");
     if(path.isEmpty()) return;
+    loadProject(path);
+}
+
+void MainWindow::updatePreview(){
+    auto snapshot=std::make_shared<ProjectData>(d.data);
+    bool lightweight=quality->currentIndex()<=2;
+    if(useProxies->isChecked() && lightweight) proxies.apply(*snapshot);
+    if(!lightweight && !proxies.status().isEmpty()) proxyStatus->setText("Vista previa con originales");
+    else proxies.progress();
+    player.setProject(snapshot);
+    if(!player.isPlaying()) player.requestFrame(d.cursor);
+}
+
+void MainWindow::autosave(){
+    if(!pendingBackup || !d.modified) return;
+    auto obj=d.data.toJson();
+    obj["recoverySource"]=d.filePath;
+    obj["recoveryCursor"]=double(d.cursor);
+    auto bytes=QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    QSaveFile out(recoveryFile);
+    if(!out.open(QIODevice::WriteOnly) || out.write(bytes)!=bytes.size() || !out.commit()){
+        statusBar()->showMessage("Error de autoguardado: "+out.errorString(),10000);
+        return;
+    }
+    pendingBackup=false;
+    statusBar()->showMessage("Copia de recuperación guardada a las "+QTime::currentTime().toString("HH:mm:ss"),3500);
+}
+
+void MainWindow::clearBackup(){
+    pendingBackup=false;
+    if(QFile::exists(recoveryFile)) QFile::remove(recoveryFile);
+}
+
+void MainWindow::loadProject(QString path,bool recovery){
     QFile file(path);
     if(!file.open(QIODevice::ReadOnly)){QMessageBox::warning(this,"Abrir",file.errorString());return;}
     auto obj=QJsonDocument::fromJson(file.readAll()).object();
@@ -287,33 +453,102 @@ void MainWindow::open(){
             return;
         }
     }
+    file.close();
+    if(path!=recoveryFile) clearBackup();
     pool->clearMedia();
     d.resetNew();
     d.data=std::move(data);
-    d.filePath=path;
+    if(recovery){
+        d.modified=true;
+        QFileInfo old(path);
+        if(old.absolutePath()==QFileInfo(recoveryFile).absolutePath() && old.fileName()!=QFileInfo(recoveryFile).fileName()
+           && !old.fileName().startsWith("restored-")){
+            QLockFile oldLock(path+".lock");
+            oldLock.setStaleLockTime(0);
+            if(oldLock.tryLock()) QFile::rename(path,old.absolutePath()+"/restored-"+old.fileName());
+        }
+        d.cursor=std::clamp<Time>(Time(obj["recoveryCursor"].toDouble()),0,d.data.duration());
+    } else d.filePath=path;
     d.selectedTrackId=d.data.tracks.empty()?0:d.data.tracks.front().id;
     d.commit();
     timeline->follow();
 }
 
+// Run only with --ui-test in the isolated test directory.
+bool MainWindow::verifySession(){
+    if(!QCoreApplication::arguments().contains("--ui-test") || d.data.media.empty()) return false;
+    auto snapshot=d.data;
+    proxies.apply(snapshot);
+    if(snapshot.media.front().proxyPath.isEmpty() || !d.data.media.front().proxyPath.isEmpty()) return false;
+    auto before=d.data.toJson();
+    const auto cursor=d.cursor;
+    d.addTrack(TrackType::Video);
+    loadProject(recoveryFile,true);
+    if(!d.modified || !d.filePath.isEmpty() || d.cursor!=cursor || before!=d.data.toJson()) return false;
+    for(int i=0;i<quality->count();++i) quality->setCurrentIndex(i);
+    quality->setCurrentIndex(0);
+    canvas->activated(1);
+    auto vertical=ProjectData::fromJson(d.data.toJson());
+    if(vertical.width!=1080 || vertical.height!=1920 || !vertical.fillFrame ||
+       preview->videoRect().width()>=preview->videoRect().height()) return false;
+    framing->activated(0);
+    if(d.data.fillFrame) return false;
+    d.undoEdit();
+    if(!d.data.fillFrame) return false;
+    canvas->activated(2);
+    if(d.data.width!=d.data.height || preview->videoRect().width()!=preview->videoRect().height()) return false;
+    d.undoEdit();
+    bool verified=false;
+    QTimer::singleShot(0,this,[&]{
+        auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog) return;
+        auto format=dialog->findChild<QComboBox*>("renderPreset");
+        if(format){
+            auto& preset=outputPresets()[format->currentIndex()];
+            verified=preset.width==1080 && preset.height==1920 && preset.fps==60;
+            dialog->grab().save("shorts.png");
+            auto fit=dialog->findChild<QComboBox*>("renderFit");
+            fit->setCurrentIndex(0);
+            format->setCurrentIndex(format->currentIndex()+1);
+            verified=verified && fit->currentIndex()==0;
+            format->setCurrentIndex(format->count()-1);
+            verified=verified && !dialog->findChild<QSpinBox*>()->isEnabled();
+        }
+        dialog->reject();
+    });
+    render();
+    d.undoEdit();
+    return verified && before==d.data.toJson();
+}
+
 void MainWindow::render(){
-    stop();
+    stop(false);
     if(!d.data.duration()){
         QMessageBox::information(this,"Renderizar","Añade un clip a la línea de tiempo.");
         return;
     }
     QDialog dialog(this);
-    dialog.setWindowTitle("Renderizar a MP4");
+    dialog.setWindowTitle("Exportar vídeo o portada");
     QFormLayout form(&dialog);
-    QComboBox format,encoder;
-    format.addItems({"UHD   3840 × 2160   60 fps","HD   1920 × 1080   60 fps","HD   1920 × 1080   30 fps"});
+    QComboBox format,encoder,fit;
+    format.setObjectName("renderPreset");
+    const auto& presets=outputPresets();
+    int preferred=-1;
+    auto matches=[&](const OutputPreset& p){
+        return qint64(d.data.width)*p.height==qint64(d.data.height)*p.width;
+    };
+    for(const auto& p:presets){
+        if(preferred<0 && matches(p)) preferred=format.count();
+        format.addItem(QString("%1   %2 × %3   %4").arg(p.name).arg(p.width).arg(p.height)
+            .arg(p.still()?QString("PNG"):QString("%1 fps · MP4").arg(p.fps)));
+    }
+    format.setCurrentIndex(std::max(0,preferred));
+    fit.setObjectName("renderFit");
+    fit.addItems({"Ajustar · imagen completa","Rellenar · recortar bordes"});
     QApplication::setOverrideCursor(Qt::WaitCursor);
     for(auto option:Renderer::availableEncoders()) encoder.addItem(option.label,option.name);
     QApplication::restoreOverrideCursor();
-    if(!encoder.count()){
-        QMessageBox::warning(this,"Renderizar","No se detectó ningún codificador.");
-        return;
-    }
+    if(!encoder.count()) format.setCurrentIndex(int(presets.size())-1);
     QSpinBox bitrate;
     bitrate.setRange(1,500);
     bitrate.setValue(80);
@@ -322,7 +557,16 @@ void MainWindow::render(){
     region.setEnabled(d.hasLoop());
     audio.setChecked(true);
     hardware.setChecked(true);
+    QLabel sample,caption;
+    sample.setAlignment(Qt::AlignCenter);
+    sample.setMinimumWidth(384);
+    sample.setFixedHeight(224);
+    sample.setStyleSheet("background:#161616");
+    caption.setAlignment(Qt::AlignCenter);
+    form.addRow(&sample);
+    form.addRow(&caption);
     form.addRow("Formato",&format);
+    form.addRow("Encuadre",&fit);
     form.addRow("Codificador",&encoder);
     form.addRow("Tasa de vídeo",&bitrate);
     form.addRow(&audio);
@@ -331,17 +575,61 @@ void MainWindow::render(){
     QDialogButtonBox buttons(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
     buttons.button(QDialogButtonBox::Save)->setText("Elegir destino…");
     form.addRow(&buttons);
+    const Time current=std::clamp<Time>(d.cursor,0,std::max<Time>(0,d.data.duration()-d.frameTime()));
+    auto snapshot=std::make_shared<ProjectData>(d.data);
+    auto showSample=[&]{
+        const auto& p=presets[format.currentIndex()];
+        snapshot->fillFrame=fit.currentIndex()!=0;
+        auto size=QSize(p.width,p.height).scaled(384,224,Qt::KeepAspectRatio);
+        Compositor previewFrame(true);
+        sample.setPixmap(QPixmap::fromImage(previewFrame.compose(*snapshot,current,size.width()&~1,size.height()&~1)));
+        caption.setText(!p.still() && !encoder.count()?"No se detectó un codificador de vídeo.":
+            (p.still()?"Portada del fotograma ":"Encuadre en ")+formatTimecode(current,d.data.fps));
+    };
+    const OutputPreset* previous=nullptr;
+    auto updateFormat=[&]{
+        const auto& p=presets[format.currentIndex()];
+        if(!previous || previous->width*p.height!=previous->height*p.width)
+            fit.setCurrentIndex(matches(p)?int(d.data.fillFrame):int(p.width<=p.height));
+        previous=&p;
+        if(!p.still()) bitrate.setValue(p.bitrate);
+        encoder.setEnabled(!p.still());
+        bitrate.setEnabled(!p.still());
+        audio.setEnabled(!p.still());
+        hardware.setEnabled(!p.still());
+        region.setEnabled(!p.still() && d.hasLoop());
+        buttons.button(QDialogButtonBox::Save)->setEnabled(p.still() || encoder.count());
+        showSample();
+    };
+    connect(&format,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,updateFormat);
+    connect(&fit,qOverload<int>(&QComboBox::activated),&dialog,showSample);
+    updateFormat();
     connect(&buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(!dialog.exec()) return;
-    QString dest=QFileDialog::getSaveFileName(this,"Renderizar",QDir::current().filePath("Nevada.mp4"),"Vídeo (*.mp4)");
+    const auto& preset=presets[format.currentIndex()];
+    QString suffix=preset.still()?".png":".mp4";
+    QString dest=QFileDialog::getSaveFileName(this,"Exportar",QDir::current().filePath("Nevada"+suffix),
+        preset.still()?"Portada (*.png)":"Vídeo (*.mp4)");
     if(dest.isEmpty()) return;
-    if(!dest.endsWith(".mp4",Qt::CaseInsensitive)){
-        QMessageBox::warning(this,"Renderizar","El destino debe terminar en .mp4");
+    if(!dest.endsWith(suffix,Qt::CaseInsensitive)){
+        QMessageBox::warning(this,"Exportar","El destino debe terminar en "+suffix);
         return;
     }
     for(auto& m:d.data.media) if(QFileInfo(dest)==QFileInfo(m.path)){
         QMessageBox::warning(this,"Renderizar","Elige un destino distinto del material original.");
+        return;
+    }
+    snapshot->fillFrame=fit.currentIndex()!=0;
+    if(preset.still()){
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        Compositor compositor(false);
+        auto image=compositor.compose(*snapshot,current,preset.width,preset.height);
+        QSaveFile file(dest);
+        bool ok=file.open(QIODevice::WriteOnly) && image.save(&file,"PNG") && file.commit();
+        QApplication::restoreOverrideCursor();
+        if(ok) QMessageBox::information(this,"Portada guardada",dest);
+        else QMessageBox::warning(this,"No se pudo guardar la portada",file.errorString());
         return;
     }
     QTemporaryDir temp(QFileInfo(dest).absolutePath()+"/.nevada-XXXXXX");
@@ -350,14 +638,13 @@ void MainWindow::render(){
     RenderSettings settings;
     settings.path=temp.filePath("render.mp4");
     settings.encoder=encoder.currentData().toString();
-    if(format.currentIndex()){settings.width=1920;settings.height=1080;}
-    if(format.currentIndex()==2) settings.fps={30,1};
+    preset.apply(settings);
     settings.bitrateMbps=bitrate.value();
     settings.audio=audio.isChecked();
     settings.hwDecode=hardware.isChecked();
     settings.start=region.isChecked()?d.loopStart:0;
     settings.end=region.isChecked()?d.loopEnd:d.data.duration();
-    Renderer job(std::make_shared<ProjectData>(d.data),settings);
+    Renderer job(snapshot,settings);
     QProgressDialog progress("Preparando vídeo…","Cancelar",0,100,this);
     progress.setWindowModality(Qt::ApplicationModal);
     progress.setAutoClose(false);

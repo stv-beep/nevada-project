@@ -1,16 +1,91 @@
 ﻿# Nevada Video Editor
 
-**Version 0.3.1 · Windows x64 · Early development**
+**Version 0.7.0 · Windows x64 · Early development**
 
 Nevada is a lightweight desktop video editor for cutting and mixing footage on a multitrack timeline. Its editing workflow and keyboard shortcuts are inspired by VEGAS Pro 19. You can trim linked video and audio, blend two shots by overlapping them, and export an MP4 at up to **3840 × 2160 at 60 fps**.
 
 Nevada uses C++17, Qt Widgets and FFmpeg. It scales down the preview to reduce processing work and renders from the original media. The current interface is in Spanish.
 
-![Nevada 0.3.0 showing a video preview, linked tracks, an audio waveform and a crossfade marked with an X](docs/nevada-0.3.0.png)
+![Nevada 0.4.1 showing a continuous strip of video thumbnails, linked audio and track handles](docs/nevada-0.4.1.png)
 
-## What's new in 0.3.1
+## What's new in 0.7.0
 
-- Nevada decodes overlapping video tracks in parallel, prepares the next source ahead of playback and caps the preview at 960 × 540. The export still uses the original media.
+Choose **9:16 · Shorts**, **1:1 · Cuadrado** or **16:9 · Horizontal** above the preview to edit in the target aspect ratio. The project saves this choice. **Ctrl + Z** undoes a format change.
+
+- **Rellenar** fills the canvas with a centered crop. This is the default when switching to vertical or square. Use **Pan/Crop** on a clip to move the subject into view.
+- **Ajustar** keeps the entire picture visible. Uncovered areas show lower tracks or black.
+
+Press **Ctrl + M** to check the frame at the playhead and choose an export preset. Changing the format or framing in this dialog only affects the export.
+
+| Output | Dimensions | Frame rate |
+| --- | --- | --- |
+| Vertical MP4 for Shorts | 1080 × 1920 or 2160 × 3840 | 30 or 60 fps at 1080 wide, 60 fps at 2160 wide |
+| Square MP4 | 1080 × 1080 or 2160 × 2160 | 30 or 60 fps at 1080 wide, 60 fps at 2160 wide |
+| Album cover PNG | 3000 × 3000 | Single frame at the playhead |
+| Landscape MP4 | 1920 × 1080 or 3840 × 2160 | 30 or 60 fps at 1080p, 60 fps at 2160p |
+
+For an album cover, position the playhead on the desired image, choose **Portada · 1:1** and save the PNG. The export uses the original media. Enlarging a small source cannot recover missing detail.
+
+![Vertical export preview and framing controls](docs/shorts-0.7.0.png)
+
+## Changes in 0.6.0
+
+**Pan/Crop** lets you reframe a video or still image and animate it over time. Right-click a video event and choose **Pan/Crop…**. The dialog shows the selected clip in isolation. Apply the edit to see it over the other tracks.
+
+![Pan/Crop with zoom, positioning, edge cropping and keyframe controls](docs/pan-crop-0.6.0.png)
+
+### Animate a zoom
+
+1. Move the dialog slider to the first frame and click **Añadir clave** to keep the initial framing.
+2. Move to a later frame. Use the wheel to zoom and drag the image to position it. Changing a value adds or updates a keyframe at the slider position.
+3. Scrub between the two frames to check the linear interpolation. Choose a time from the dropdown to revisit a keyframe. **Eliminar clave** removes that key and **Restablecer todo** clears the entire animation.
+4. Choose **Aplicar** to save the edit as one undo step or **Cancelar** to discard it.
+
+One keyframe sets a constant framing. Outside the keyed range the nearest key is held. Cuts and trims keep keys aligned with the source footage. Zoom ranges from 10% to 800%. X and Y are percentages of the output frame. Each edge can be cropped by up to 49% of the source. Cropped areas reveal lower tracks or black.
+
+Transformed frames use software compositing before encoding, which can slow down 4K exports. Unmodified full-frame clips retain the optimized paths.
+
+## Changes in 0.5.0
+
+- **Clip volume and opacity** — Drag the gold line on audio or the blue line on video down to reduce the level. Drag up to restore it. The audio readout also shows the change in decibels. Linked audio and video stay linked and have independent levels.
+- **Precise adjustments** — Right-click a clip to enter a percentage from 0 to 100 or reset its level. This also works on clips too narrow to show a line. Each drag adds one undo step.
+- The timeline updates as you drag. Release to apply the level to preview and export. Levels are saved in the project and combine with fades.
+
+## Changes in 0.4.2
+
+Click the video or audio of a linked clip and press **U**. Only the part you clicked stays selected, so you can immediately move or delete it independently. Other clips stay linked. With multiple clips selected, **U** targets the last part you clicked. An empty selection or **Ctrl+A** alone leaves all links intact. **Ctrl+Z** restores the link if used immediately after **U**.
+
+## What's new in 0.4.1
+
+- **Track priority** — Drag a track header up or down. A blue line marks the destination. Hold near the top or bottom of the timeline to scroll. Higher video tracks appear in front of lower ones in both the preview and the export. Reordering audio tracks preserves the mix.
+- **Track menu** — Right-click a track header or its lane to add a video or audio track, rename, move, mute, solo or delete the selected track. Deleting a track removes its events from the timeline. Ctrl + Z restores them.
+- **Timeline thumbnails** — The timeline now fits roughly twice as many thumbnails across the same width. Nevada loads the visible area first, then prepares images on both sides. A nearby cached frame can appear briefly while the requested frame loads.
+
+## Changes in 0.4.0
+
+- **Add tracks** with **+ Vídeo** or **+ Audio** in the toolbar. New video tracks appear at the top and new audio tracks at the bottom. The timeline scrolls to the new track.
+- **Move clips between tracks** by dragging the body of an event to another track of the same type. Linked audio and video move together in time. Moving the picture up or down leaves its audio on its existing track. Ctrl + Z undoes the entire drag.
+- **Navigate the timeline** with background thumbnails, animated zoom around the pointer and middle-button dragging. Scroll over the track headers to move vertically.
+- **Choose preview quality** above the monitor. Auto fits the panel up to 540p. Fixed modes offer 360p, 540p, 720p and 1080p. The FPS counter measures newly painted video frames each second during playback.
+- **Recover unsaved work** after an unexpected shutdown. Nevada writes a separate recovery file every 30 seconds if the edit has changed.
+
+### Editing 4K footage
+
+Leave **Proxies 4K** enabled to generate smaller H.264 copies in the background. Nevada processes one source at a time, keeping the longer side at 960 pixels. The status bar shows progress. You can edit the originals immediately. If a proxy finishes during playback, pause to switch to it.
+
+Auto, 360p and 540p use available proxies. Choose 720p or 1080p to inspect the originals. Audio and final exports always use the source files.
+
+The cache lives in `data/proxies/` beside `Nevada.exe`. Each proxy is limited to about 768 MB. Nevada skips generation when the drive has less than 1 GiB free and uses the original if generation fails. Cached proxies are reusable across sessions. To reclaim space, close Nevada and remove the generated MP4 files in that folder.
+
+### Recovering a project
+
+After a crash, accept the recovery prompt or choose **Archivo → Recuperar autoguardado…**. The recovered edit opens as an unsaved project with the playhead restored. Use **Ctrl + S** to choose a destination. **Archivo → Crear copia de recuperación** updates the current session's recovery file immediately.
+
+Recovery files live in `data/recovery/` beside the executable. A normal save or an intentional discard clears the current session's backup. A recovered crash file is kept with a `restored-` prefix. Keep the original media available.
+
+## Changes in 0.3.1
+
+- Nevada decodes overlapping video tracks in parallel, prepares the next source ahead of playback and uses a 960 × 540 cap in Auto mode. The export still uses the original media.
 - Compatible full-frame NV12 sources can now blend directly into the hardware encoder buffer. Other formats use the general compositor.
 - Frame selection follows actual source timestamps. **Opciones → Suavizar huecos de vídeo de 50–65 fps** blends neighboring frames across short timing gaps of 30–90 ms in supported 8-bit footage. For sources averaging 50 to under 59 fps, it also blends samples that fall between exposures to reduce repeated frames. This is enabled by default, including for previously saved projects. Disable it if you see ghosting on fast motion. It cannot recover missing camera frames.
 - The export progress dialog shows processing throughput. A render running below 60 frames per second can still produce a 60 fps file.
@@ -37,18 +112,22 @@ A `.nevada` project is a JSON file that references the original media. Keep the 
 | Action | Control |
 | --- | --- |
 | New, open, save, save as | Ctrl + N, Ctrl + O, Ctrl + S, Ctrl + Shift + S |
-| Import media, render MP4 | Ctrl + Shift + I, Ctrl + M |
+| Import media, export MP4 or PNG | Ctrl + Shift + I, Ctrl + M |
 | Play or stop and return to the starting point | Space or F12 |
 | Play or pause in place | Enter |
 | Reverse, pause, forward | J, K, L. Repeat J or L to increase speed |
 | Step one frame, jump to an edit or marker | Left / Right, Ctrl + Left / Right |
 | Go to the start or end | Ctrl + Home / End |
 | Split, delete, add a marker | S, Delete, M |
-| Group, ungroup, ignore grouping | G, U, Ctrl + Shift + U |
+| Group selected events | G |
+| Detach the active event from its group | U |
+| Toggle ignoring groups across the timeline without removing links | Ctrl + Shift + U |
 | Trim start or end to the playhead | Alt + [ or Alt + ] |
 | Select a time range, trim selected events to it | Drag across the ruler, Ctrl + T |
+| Reorder a track, open track options | Drag its header, right-click its lane |
 | Insert an audio or video track | Ctrl + Q, Ctrl + Shift + Q |
 | Toggle looping, snapping, ripple delete | Q, F8, Ctrl + L |
+| Pan horizontally, scroll tracks vertically | Middle-button drag, wheel over track headers |
 | Toggle automatic crossfades | Ctrl + Shift + X |
 | Zoom, scroll horizontally, scroll tracks | Wheel, Shift + wheel, Ctrl + wheel |
 | Undo, redo | Ctrl + Z, Ctrl + Y |
@@ -57,7 +136,7 @@ The **M** and **S** buttons on a track header mute or solo that track. Waveforms
 
 ## Export and hardware support
 
-Projects start at 1080p60. MP4 presets include 2160p60, 1080p60 and 1080p30, with optional stereo AAC audio. Drag across the ruler and select **Solo la selección de tiempo** to export just that range.
+Projects start at 1080p60. MP4 exports support optional stereo AAC audio. Drag across the ruler and select **Solo la selección de tiempo** to export just that range.
 
 | Encoder | Current status |
 | --- | --- |
@@ -94,7 +173,7 @@ Omit `-Run` to build without launching. The script puts build files under `build
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
 ```
 
-The test generates one second of synthetic 4K60 video and audio, captures the editor window, checks linked trims, fades, splits, undo, crossfades and project serialization, then renders and decodes the MP4. It checks the resolution, frame rate, frame count and AAC stream. Results are saved in a new directory under `build/`.
+The test generates one second of synthetic 4K60 video and audio, verifies the proxy, restores an autosave, captures the editor window, checks track creation, movement, linked trims, fades, splits, undo, crossfades and project serialization, then renders and decodes the MP4. It checks the resolution, frame rate, frame count and AAC stream. It also checks Pan/Crop keyframes across a split and samples the preview and decoded export for the expected framing. It exports all six vertical and square video presets and checks the square PNG dimensions. Results are saved in a new directory under `build/`.
 
 The default encoder is `h264_nvenc`. Append `-Encoder libx264` for CPU encoding or `-Encoder h264_amf` for AMD.
 

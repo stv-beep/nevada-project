@@ -3,6 +3,8 @@
 #include <QString>
 #include <QJsonObject>
 #include <vector>
+#include <map>
+#include <array>
 #include <memory>
 
 enum class TrackType { Video, Audio };
@@ -10,6 +12,8 @@ enum class TrackType { Video, Audio };
 struct MediaInfo {
     int id = 0;
     QString path;
+    QString proxyPath; // Only set on the preview snapshot. Never serialized.
+    QString videoPath() const { return proxyPath.isEmpty() ? path : proxyPath; }
     bool hasVideo = false;
     bool hasAudio = false;
     bool isImage = false;
@@ -22,6 +26,16 @@ struct MediaInfo {
     QString fileName() const;
 };
 
+// Percentages: zoom, frame-relative displacement and source margins.
+struct Framing {
+    enum Field { Zoom, X, Y, Left, Right, Top, Bottom, Count };
+    std::array<double,Count> values{100,0,0,0,0,0,0};
+    static double minimum(int i) { return i==Zoom?10:(i==X || i==Y)?-400:0; }
+    static double maximum(int i) { return i==Zoom?800:(i==X || i==Y)?400:49; }
+    bool operator==(const Framing& other) const { return values==other.values; }
+};
+using PanKeys = std::map<Time,Framing>;
+
 struct Event {
     int id = 0;
     int mediaId = 0;
@@ -33,6 +47,8 @@ struct Event {
     double gain = 1.0;   // opacity (video) or volume (audio)
     int groupId = 0;     // events sharing groupId move together (A/V link)
     bool selected = false;
+    PanKeys pan; // Source times keep motion aligned through splits and trims.
+    Framing framingAt(Time source) const;
     Time end() const { return start + length; }
 };
 
@@ -67,9 +83,11 @@ struct ProjectData {
     std::vector<MediaInfo> media;
     std::vector<Track> tracks;
     std::vector<Marker> markers;
+    bool fillFrame = false;
     bool autoCrossfade = true;
     bool smoothGaps = true;
     int nextId = 1;
+    int activeEventId = 0; // Explicit selection, transient like Event::selected (included in undo).
 
     int newId() { return nextId++; }
     const MediaInfo* findMedia(int id) const;

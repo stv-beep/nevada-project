@@ -4,12 +4,18 @@
 #include "ui/Theme.h"
 #include "core/Document.h"
 #include "engine/Renderer.h"
+#include "engine/AudioMixer.h"
 #include "engine/Compositor.h"
 #include "media/MediaProbe.h"
 #include <QFile>
 #include <QJsonDocument>
 #include <QTimer>
 #include <QMouseEvent>
+#include <QMenu>
+#include <QDialog>
+#include <QDoubleSpinBox>
+#include <QSlider>
+#include <QDir>
 #include <QAction>
 #include "ui/TimelineWidget.h"
 
@@ -28,6 +34,105 @@ static int smokeTest(const QStringList& args) {
     using Edge=Document::Edge;
     const int video=d.data.tracks[0].events.front().id;
     const int audio=d.data.tracks[1].events.front().id;
+    const int videoTrack=d.data.tracks[0].id, audioTrack=d.data.tracks[1].id;
+    d.addTrack(TrackType::Video);
+    int targetVideo=d.selectedTrackId;
+    d.addTrack(TrackType::Audio);
+    int targetAudio=d.selectedTrackId;
+    d.moveSelectedBy(100000,videoTrack,targetVideo);
+    if(!d.data.findTrack(videoTrack)->events.empty() || d.data.findTrack(targetVideo)->events.size()!=1 ||
+       d.findEvent(audio)->start!=100000 || d.findEvent(video)->start!=100000) return 20;
+    d.moveSelectedBy(0,audioTrack,targetAudio);
+    if(d.data.findTrack(targetAudio)->events.size()!=1) return 21;
+    d.moveSelectedBy(500000,targetAudio,videoTrack);
+    if(d.findEvent(audio)->start!=100000) return 22;
+    for(int i=0;i<4;++i) d.undoEdit();
+    if(d.data.tracks.size()!=2 || d.findEvent(video)->start!=0) return 23;
+    {
+        Document clips;
+        clips.data = d.data;
+        const int first = clips.findEvent(video)->groupId;
+        const int second = clips.addMediaToTimeline(m.id,kSecond,videoTrack);
+        const int v2 = clips.data.tracks[0].events.back().id;
+        const int a2 = clips.data.tracks[1].events.back().id;
+        clips.deselectAll();
+        if (clips.ungroupSelected()) return 40;
+        clips.selectAll();
+        if (clips.ungroupSelected()) return 41;
+        clips.selectWithGroup(a2,false);
+        clips.selectWithGroup(video,true);
+        if (!clips.ungroupSelected() || clips.selectedCount()!=1 || !clips.findEvent(video)->selected ||
+            clips.findEvent(video)->groupId || clips.findEvent(audio)->groupId ||
+            clips.findEvent(v2)->groupId!=second || clips.findEvent(a2)->groupId!=second) return 42;
+        if (clips.ungroupSelected()) return 43;
+        clips.deleteSelected();
+        if (clips.findEvent(video) || !clips.findEvent(audio)) return 44;
+        clips.undoEdit();
+        clips.undoEdit();
+        if (!first || clips.findEvent(video)->groupId!=first || clips.findEvent(audio)->groupId!=first) return 45;
+        clips.selectWithGroup(audio,false);
+        if (!clips.ungroupSelected()) return 46;
+        clips.moveSelectedBy(100000);
+        if (clips.findEvent(audio)->start!=100000 || clips.findEvent(video)->start!=0) return 47;
+    }
+    // Two opaque video tracks must swap priority in both preview and render.
+    {
+        Document stack;
+        stack.data.media.push_back(m);
+        stack.data.nextId=m.id+1;
+        int bottom=stack.data.tracks.front().id;
+        stack.addMediaToTimeline(m.id,0,bottom);
+        stack.addTrack(TrackType::Video);
+        int upper=stack.selectedTrackId;
+        stack.addMediaToTimeline(m.id,0,upper);
+        auto topId=stack.data.findTrack(upper)->events.front().id;
+        auto lowerId=stack.data.findTrack(bottom)->events.front().id;
+        Compositor probe(false);
+        auto front=[&]{
+            auto layers=probe.layersAt(stack.data,0,960,540);
+            return layers.size()==1?layers.front().event->id:0;
+        };
+        if(front()!=topId) return 24;
+        stack.moveTrack(bottom,0);
+        if(front()!=lowerId || ProjectData::fromJson(stack.data.toJson()).tracks.front().id!=bottom) return 25;
+        stack.undoEdit();
+        if(front()!=topId) return 26;
+        stack.redoEdit();
+        if(front()!=lowerId) return 27;
+        stack.deleteSelectedTrack();
+        if(front()!=topId) return 28;
+        stack.undoEdit();
+        if(front()!=lowerId) return 29;
+        stack.findEvent(lowerId)->pan[0].values[Framing::Zoom]=150;
+        if(front()!=lowerId) return 60;
+        stack.findEvent(lowerId)->pan[0].values[Framing::X]=40;
+        if(probe.layersAt(stack.data,0,960,540).size()!=2) return 61;
+        stack.findEvent(lowerId)->pan.clear();
+        stack.setEventGain(lowerId,0.5);
+        auto blend=probe.layersAt(stack.data,0,960,540);
+        if(blend.size()!=2 || blend.back().opacity!=0.5) return 48;
+        stack.setEventGain(lowerId,0.);
+        if(front()!=topId) return 49;
+        stack.undoEdit();
+        if(stack.findEvent(lowerId)->gain!=0.5) return 50;
+    }
+    {
+        auto peak=[&]{
+            AudioMixer mixer;
+            float samples[8192];
+            mixer.mix(d.data,0,4096,samples);
+            float result=0;
+            for(float sample:samples) result=std::max(result,std::abs(sample));
+            return result;
+        };
+        const float full=peak();
+        d.setEventGain(audio,0.5);
+        if(full<=0 || std::abs(peak()-full*0.5f)>0.0001f || d.findEvent(video)->gain!=1.) return 52;
+        d.setEventGain(audio,0.);
+        if(peak()!=0) return 53;
+        d.undoEdit();
+        d.undoEdit();
+    }
     d.editEdge(video,Edge::Start,kSecond/4);
     for(auto id:{video,audio}){
         auto ev=d.findEvent(id);
@@ -68,6 +173,26 @@ static int smokeTest(const QStringList& args) {
     p.autoCrossfade=false;
     if(comp.layersAt(p,500000,1920,1080).size()!=1) return 19;
     p.autoCrossfade=true;
+    // Two source-relative keys on the second shot reveal black at the left edge.
+    auto& shot=p.tracks[0].events.back();
+    shot.pan[shot.offset]=Framing{};
+    shot.pan[shot.offset+shot.length].values={80,15,0,10,0,0,0};
+    auto mid=shot.framingAt(shot.offset+shot.length/2);
+    if(mid.values[Framing::Zoom]!=90 || mid.values[Framing::X]!=7.5) return 54;
+    Document split;
+    split.data=p;
+    split.setCursor(800000);
+    split.splitAtCursor();
+    auto restored=ProjectData::fromJson(split.data.toJson());
+    const auto& tail=restored.tracks[0].events.back();
+    if(tail.start!=800000 || tail.pan!=shot.pan ||
+       !(tail.framingAt(tail.offset)==shot.framingAt(shot.offset+800000-shot.start))) return 55;
+    auto checkFrame=[](const QImage& img){
+        if(img.isNull()) return false;
+        auto light=[&](int x){return qGray(img.pixel(x,img.height()/2));};
+        return light(img.width()/4)<12 && light(img.width()*3/4)>24;
+    };
+    if(!checkFrame(comp.compose(p,950000,960,540))) return 56;
     RenderSettings settings;
     settings.encoder=args[4];
     settings.path=args[3];
@@ -80,7 +205,38 @@ static int smokeTest(const QStringList& args) {
     });
     render.start();
     render.wait();
-    return ok?0:7;
+    if(!ok) return 7;
+    VideoDecoder output;
+    if(!output.open(args[3],false) || !checkFrame(output.frameAt(950000,960,540))) return 57;
+    p.fillFrame=true;
+    p.tracks[0].events.front().fadeIn=0;
+    for(const auto& preset:outputPresets()){
+        if(preset.width>preset.height) continue;
+        auto rect=fitRect(m.width,m.height,preset.width,preset.height,true);
+        if(!rect.contains(QRect(0,0,preset.width,preset.height)) || rect.center().x()!=preset.width/2-1) return 62;
+        QString path=args[3]+QString(".%1x%2-%3").arg(preset.width).arg(preset.height).arg(preset.fps);
+        if(preset.still()){
+            path+=".png";
+            auto image=comp.compose(p,100000,preset.width,preset.height);
+            if(QFile::exists(path) || !image.save(path) || QImage(path).size()!=QSize(3000,3000)) return 63;
+            continue;
+        }
+        preset.apply(settings);
+        settings.path=path+".mp4";
+        settings.end=200000;
+        if(QFile::exists(settings.path)) return 64;
+        Renderer sample(std::make_shared<ProjectData>(p),settings);
+        bool success=false;
+        QObject::connect(&sample,&Renderer::done,[&](bool result,QString){success=result;});
+        sample.start();
+        sample.wait();
+        if(!success) return 65;
+        VideoDecoder decoded;
+        if(!decoded.open(settings.path,false) || decoded.width()!=preset.width || decoded.height()!=preset.height) return 66;
+        auto frame=decoded.frameAt(100000,180,180);
+        if(frame.isNull() || qGray(frame.pixel(90,10))<15) return 67;
+    }
+    return 0;
 }
 
 int main(int argc,char** argv){
@@ -118,8 +274,84 @@ int main(int argc,char** argv){
         drag({556,80},{481,80});
         for(auto action:window.findChildren<QAction*>())
             if(action->shortcut()==QKeySequence("M")) action->trigger();
-        QTimer::singleShot(1400,&window,[&window,args]{
-            QApplication::exit(window.grab().save(args[3])?0:4);
+        // Exercise the right-click menu and a real header drag, then restore the edit.
+        auto menuAction=[&](const QString& name,QPoint point=QPoint(60,60)){
+            bool found=false;
+            QTimer::singleShot(0,editor,[&]{
+                auto menu=editor->findChild<QMenu*>();
+                if(!menu) return;
+                for(auto action:menu->actions()) if(action->text()==name){
+                    if(name=="Pan/Crop…") QTimer::singleShot(0,editor,[&]{
+                        auto dialog=editor->findChild<QDialog*>();
+                        if(!dialog) return;
+                        auto zoom=dialog->findChild<QDoubleSpinBox*>("panField0");
+                        auto time=dialog->findChild<QSlider*>("panTime");
+                        if(!zoom || !time){dialog->reject();return;}
+                        time->setValue(0);
+                        zoom->setValue(110);
+                        time->setValue(time->maximum());
+                        zoom->setValue(145);
+                        dialog->grab().save("pan.png");
+                        dialog->accept();
+                    });
+                    action->trigger();
+                    found=true;
+                    break;
+                }
+                menu->close();
+            });
+            QContextMenuEvent rightClick(QContextMenuEvent::Mouse,point,editor->mapToGlobal(point));
+            QApplication::sendEvent(editor,&rightClick);
+            return found;
+        };
+        if(!menuAction("Añadir pista de vídeo")) return 30;
+        drag({100,60},{100,138});
+        auto backup=window.findChild<QAction*>("backupNow");
+        backup->trigger();
+        QDir recovery("data/recovery");
+        auto files=recovery.entryList({"*.nevada"},QDir::Files,QDir::Time);
+        if(files.isEmpty()) return 31;
+        QFile saved(recovery.filePath(files.first()));
+        if(!saved.open(QIODevice::ReadOnly)) return 32;
+        auto project=ProjectData::fromJson(QJsonDocument::fromJson(saved.readAll()).object());
+        saved.close();
+        if(project.tracks.size()!=3 || project.tracks[0].events.size()!=2 ||
+           project.tracks[1].type!=TrackType::Video || !project.tracks[1].events.empty()) return 33;
+        if(!menuAction("Bajar pista") || !menuAction("Eliminar pista")) return 34;
+        // The audio is already highlighted by the video click. U must follow the second click.
+        auto triggerShortcut=[&](const QString& key){
+            for(auto action:window.findChildren<QAction*>())
+                if(action->shortcut()==QKeySequence(key)){ action->trigger(); return true; }
+            return false;
+        };
+        drag({555,80},{555,80});
+        drag({555,163},{555,163});
+        if(!triggerShortcut("U")) return 35;
+        drag({555,163},{580,163});
+        drag({350,67},{350,88});
+        drag({350,145},{350,187});
+        if(!menuAction("Pan/Crop…",{350,85})) return 58;
+        backup->trigger();
+        if(!saved.open(QIODevice::ReadOnly)) return 36;
+        auto detached=ProjectData::fromJson(QJsonDocument::fromJson(saved.readAll()).object());
+        saved.close();
+        if(detached.tracks.size()!=2 || detached.tracks[0].events.size()!=2 ||
+           detached.tracks[1].events.size()!=2) return 37;
+        const auto& videos=detached.tracks[0].events;
+        const auto& audios=detached.tracks[1].events;
+        if(!videos[0].groupId || videos[0].groupId!=audios[0].groupId ||
+           videos[1].groupId || audios[1].groupId || videos[1].start!=project.tracks[0].events[1].start ||
+           audios[1].start<=videos[1].start) return 38;
+        if(videos[0].gain!=0.5 || audios[0].gain!=0. || videos[1].gain!=1. || audios[1].gain!=1.) return 51;
+        if(videos[0].pan.size()!=2 || videos[0].pan.rbegin()->second.values[0]!=145 ||
+           !audios[0].pan.empty() || !videos[1].pan.empty()) return 59;
+        for(int i=0;i<5;++i) if(!triggerShortcut("Ctrl+Z")) return 39;
+        backup->trigger();
+        window.grab();
+        QTimer::singleShot(1800,&window,[&window]{window.grab();});
+        QTimer::singleShot(3500,&window,[&window,args]{
+            if(!window.grab().save(args[3])){ QApplication::exit(4); return; }
+            QApplication::exit(window.verifySession()?0:5);
         });
         return app.exec();
     }

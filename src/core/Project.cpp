@@ -3,6 +3,19 @@
 #include <QJsonArray>
 #include <algorithm>
 
+Framing Event::framingAt(Time source) const {
+    if(pan.empty()) return {};
+    auto b=pan.lower_bound(source);
+    if(b==pan.end()) return pan.rbegin()->second;
+    if(b==pan.begin() || b->first==source) return b->second;
+    auto a=std::prev(b);
+    double f=double(source-a->first)/(b->first-a->first);
+    Framing result;
+    for(int i=0;i<Framing::Count;++i)
+        result.values[i]=a->second.values[i]*(1-f)+b->second.values[i]*f;
+    return result;
+}
+
 QString MediaInfo::fileName() const { return QFileInfo(path).fileName(); }
 
 const MediaInfo* ProjectData::findMedia(int id) const {
@@ -31,6 +44,7 @@ QJsonObject ProjectData::toJson() const {
     QJsonObject o;
     o["format"] = "nevada-project";
     o["version"] = 1;
+    o["fillFrame"] = fillFrame;
     o["width"] = width;
     o["height"] = height;
     o["fpsNum"] = fps.num;
@@ -68,6 +82,15 @@ QJsonObject ProjectData::toJson() const {
             k["fadeIn"] = t2j(e.fadeIn);
             k["fadeOut"] = t2j(e.fadeOut);
             k["gain"] = e.gain;
+            if(!e.pan.empty()){
+                QJsonArray keys;
+                for(const auto& key:e.pan){
+                    QJsonArray row{t2j(key.first)};
+                    for(double v:key.second.values) row.append(v);
+                    keys.append(row);
+                }
+                k["panCrop"]=keys;
+            }
             k["group"] = e.groupId;
             ea.append(k);
         }
@@ -88,6 +111,7 @@ QJsonObject ProjectData::toJson() const {
 
 ProjectData ProjectData::fromJson(const QJsonObject& o) {
     ProjectData p;
+    p.fillFrame = o["fillFrame"].toBool(false);
     p.width = o["width"].toInt(1920);
     p.height = o["height"].toInt(1080);
     p.fps = {o["fpsNum"].toInt(60), o["fpsDen"].toInt(1)};
@@ -123,6 +147,15 @@ ProjectData ProjectData::fromJson(const QJsonObject& o) {
             e.fadeIn = j2t(k["fadeIn"]);
             e.fadeOut = j2t(k["fadeOut"]);
             e.gain = k["gain"].toDouble(1.0);
+            for(const auto& key:k["panCrop"].toArray()){
+                auto row=key.toArray();
+                if(row.size()!=Framing::Count+1 || !row.at(0).isDouble()) continue;
+                Framing f;
+                for(int i=0;i<Framing::Count;++i)
+                    f.values[i]=std::clamp(row.at(i+1).toDouble(f.values[i]),Framing::minimum(i),Framing::maximum(i));
+                double time=row.at(0).toDouble();
+                if(time>=0 && time<9e18) e.pan[Time(time)]=f;
+            }
             e.groupId = k["group"].toInt();
             t.events.push_back(e);
         }

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "core/Project.h"
 #include <QThread>
 #include <QStringList>
@@ -17,6 +17,34 @@ struct RenderSettings {
     int audioKbps = 320;
     bool hwDecode = true;
 };
+
+struct OutputPreset {
+    QString name;
+    int width, height, fps, bitrate;
+    bool still() const { return fps==0; }
+    void apply(RenderSettings& settings) const {
+        settings.width=width;
+        settings.height=height;
+        if(!still()) settings.fps={fps,1};
+        settings.bitrateMbps=bitrate;
+    }
+};
+
+inline const std::vector<OutputPreset>& outputPresets(){
+    static const std::vector<OutputPreset> presets={
+        {"Horizontal · 16:9",3840,2160,60,80},
+        {"Horizontal · 16:9",1920,1080,60,20},
+        {"Horizontal · 16:9",1920,1080,30,12},
+        {"Shorts · 9:16",1080,1920,60,20},
+        {"Shorts · 9:16",1080,1920,30,12},
+        {"Shorts · 9:16",2160,3840,60,80},
+        {"Cuadrado · 1:1",1080,1080,60,16},
+        {"Cuadrado · 1:1",1080,1080,30,10},
+        {"Cuadrado · 1:1",2160,2160,60,48},
+        {"Portada · 1:1",3000,3000,0,0}
+    };
+    return presets;
+}
 
 struct EncoderOption {
     QString name;   // ffmpeg encoder name

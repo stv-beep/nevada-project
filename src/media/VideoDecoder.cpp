@@ -11,7 +11,6 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
-static const Time kUs = 1000000;
 
 static enum AVPixelFormat getHwFormat(AVCodecContext* ctx, const enum AVPixelFormat* fmts) {
     for (const enum AVPixelFormat* p = fmts; *p != AV_PIX_FMT_NONE; ++p)
@@ -47,7 +46,7 @@ void VideoDecoder::close() {
 int VideoDecoder::width() const { return m_ctx ? m_ctx->width : 0; }
 int VideoDecoder::height() const { return m_ctx ? m_ctx->height : 0; }
 
-bool VideoDecoder::open(const QString& path, bool hwAccel) {
+bool VideoDecoder::open(const QString& path, bool hwAccel, int threads) {
     close();
     QByteArray p = path.toUtf8();
     if (avformat_open_input(&m_fmt, p.constData(), nullptr, nullptr) < 0) return false;
@@ -81,7 +80,7 @@ bool VideoDecoder::open(const QString& path, bool hwAccel) {
         }
     }
     if (!m_hwActive) {
-        m_ctx->thread_count = 0;  // auto
+        m_ctx->thread_count = threads;  // 0 lets FFmpeg decide
         m_ctx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
     }
     if (avcodec_open2(m_ctx, codec, nullptr) < 0) {
@@ -158,7 +157,7 @@ AVFrame* VideoDecoder::decodedFrameAt(Time t) {
     if (t < 0) t = 0;
     // A selected frame can be slightly ahead of t. Only a backwards request
     // should rewind the demuxer, never jitter in the source timestamps.
-    if ((!m_hasCur && t > 0) || t < m_requested || t > m_requested + 3 * kUs)
+    if ((!m_hasCur && t > 0) || t < m_requested || t > m_requested + m_seekThreshold)
         seekTo(t);
     m_requested = t;
     while (!m_eof) {

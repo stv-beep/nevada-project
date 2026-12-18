@@ -35,5 +35,6 @@ foreach ($module in "Core","Gui","Widgets","Concurrent") {
 foreach ($dll in "libgcc_s_seh-1.dll","libstdc++-6.dll","libwinpthread-1.dll") {
     Copy-Item "$deps\mingw810_64\bin\$dll" $bin
 }
+Copy-Item "$deps\ffmpeg\bin\ffmpeg.exe" $bin
 Write-Host "OK -> $exe" -ForegroundColor Green
 if ($Run) { Start-Process -FilePath $exe }

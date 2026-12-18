@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.16)
-project(Nevada VERSION 0.3.1 LANGUAGES C CXX)
+project(Nevada VERSION 0.7.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,7 +20,7 @@ foreach(lib avformat avcodec avutil swscale swresample)
 endforeach()
 
 set(SOURCES
-    src/main.cpp src/ui/TimelineWidget.cpp src/ui/Waveforms.cpp src/ui/MainWindow.cpp
+    src/main.cpp src/media/ProxyQueue.cpp src/ui/Thumbnails.cpp src/ui/TimelineWidget.cpp src/ui/PanCrop.cpp src/ui/Waveforms.cpp src/ui/MainWindow.cpp
     src/core/Types.h src/core/Document.cpp src/core/Document.h
     src/core/Project.h          src/core/Project.cpp
     src/media/MediaProbe.h      src/media/MediaProbe.cpp

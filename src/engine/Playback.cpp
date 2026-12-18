@@ -20,7 +20,7 @@ void PlaybackEngine::setProject(ProjectSnapshot p) {
     std::lock_guard<std::mutex> lk(m_mutex);
     if (p->media.size() != m_project->media.size()) m_reset = true;
     else for (size_t i=0;i<p->media.size();++i)
-        if (p->media[i].path != m_project->media[i].path || p->media[i].id != m_project->media[i].id) m_reset=true;
+        if (p->media[i].videoPath() != m_project->media[i].videoPath() || p->media[i].id != m_project->media[i].id) m_reset=true;
     ++m_generation;
     m_project = std::move(p);
     m_dirty = true;

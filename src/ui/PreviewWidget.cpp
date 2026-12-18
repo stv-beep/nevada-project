@@ -1,4 +1,4 @@
-#include "ui/PreviewWidget.h"
+﻿#include "ui/PreviewWidget.h"
 #include <QPainter>
 
 static const int kInfoH = 34;
@@ -10,6 +10,7 @@ PreviewWidget::PreviewWidget(QWidget* parent) : QWidget(parent) {
 
 void PreviewWidget::setFrame(const QImage& img) {
     m_frame = img;
+    fresh=true;
     update(videoRect());
 }
 
@@ -37,6 +38,7 @@ void PreviewWidget::paintEvent(QPaintEvent*) {
     } else {
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         p.drawImage(vr, m_frame);
+        if(fresh){++painted;fresh=false;}
     }
     // info area like VEGAS: Project / Preview lines
     QRect info(0, height() - kInfoH, width(), kInfoH);

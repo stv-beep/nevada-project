@@ -3,19 +3,36 @@
 #include <QWidget>
 #include <functional>
 #include "Waveforms.h"
+#include "Thumbnails.h"
 #include <optional>
+#include <QTimer>
 
 class TimelineWidget : public QWidget {
     Document& d;
     Waveforms waves{this};
+    Thumbnails thumbs{this};
+    int fromTrack=0, toTrack=0;
+    int headerId=0, dropIndex=-1, dragY=0;
+    QTimer trackScroll;
+    void positionTrack(int y);
+    void contextMenuEvent(QContextMenuEvent*) override;
+    bool panning=false;
+    int initialScroll=0;
+    int wheelRemainder=0;
     using Edge=Document::Edge;
     struct Handle { int id; Edge edge; Time at; };
     std::optional<Handle> handleAt(QPoint point);
     std::optional<Handle> drag;
+    Event* eventAt(QPoint point);
+    Event* gainAt(QPoint point);
+    int gainDrag=0;
+    double initialGain=1;
     Time target=0;
     std::vector<Event> edits;
     static constexpr int head=180, ruler=40, row=78;
-    double scale=75;
+    double scale=75, zoomTarget=75;
+    int zoomAnchor=180;
+    QTimer zoomTimer;
     int scroll=0, top=0;
     QPoint origin;
     Time anchor=0, delta=0;
@@ -36,4 +53,6 @@ public:
     std::function<void()> pause;
     void zoom(double factor, int at=-1);
     void follow();
+    void showTrack(int id);
+    std::function<QString(const QString&)> proxyPath;
 };

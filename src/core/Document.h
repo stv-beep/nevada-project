@@ -37,6 +37,7 @@ public:
     // ---- editing commands (VEGAS semantics) ----
     void addTrack(TrackType type);
     void deleteSelectedTrack();
+    void moveTrack(int id,int destination);
     int addMediaToTimeline(int mediaId, Time at, int preferredTrackId);  // returns group id
     void splitAtCursor();                 // S
     void deleteSelected();                // Delete
@@ -45,12 +46,13 @@ public:
     enum class Edge { Start, End, FadeIn, FadeOut };
     std::vector<Event> edgePreview(int id, Edge edge, Time target);
     void editEdge(int id, Edge edge, Time target);
+    void setEventGain(int id, double gain);
     void trimToLoop();                    // Ctrl+T
     void selectAll();                     // Ctrl+A
     void deselectAll();
     void groupSelected();                 // G
-    void ungroupSelected();               // U
-    void moveSelectedBy(Time delta);      // numpad 4/6
+    bool ungroupSelected();               // U
+    void moveSelectedBy(Time delta, int from=0, int to=0);      // numpad 4/6
     void addMarker();                     // M
     void copySelected();                  // Ctrl+C
     void cutSelected();                   // Ctrl+X

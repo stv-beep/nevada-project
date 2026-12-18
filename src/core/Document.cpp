@@ -31,6 +31,7 @@ void Document::checkpoint(const QString& label) {
 }
 
 void Document::commit() {
+    if(!data.findTrack(selectedTrackId)) selectedTrackId=data.tracks.empty()?0:data.tracks.front().id;
     sortEvents();
     emit changed();
     emit stateChanged();
@@ -78,6 +79,7 @@ void Document::selectWithGroup(int eventId, bool additive) {
     if (!ev) return;
     if (!additive) deselectAll();
     bool sel = additive ? !ev->selected : true;
+    data.activeEventId = sel ? eventId : 0;
     int g = ev->groupId;
     for (auto& t : data.tracks)
         for (auto& e : t.events)
@@ -90,9 +92,10 @@ void Document::addTrack(TrackType type) {
     Track t;
     t.id = data.newId();
     t.type = type;
-    int n = 1;
-    for (const auto& x : data.tracks) n += x.type == type ? 1 : 0;
-    t.name = QString(type == TrackType::Video ? "Video %1" : "Audio %1").arg(n);
+    int n=1;
+    do {
+        t.name=QString(type==TrackType::Video ? "Video %1" : "Audio %1").arg(n++);
+    } while (std::any_of(data.tracks.begin(),data.tracks.end(),[&](const Track& x){return x.name==t.name;}));
     if (type == TrackType::Video) {
         // VEGAS inserts new video tracks at the top
         data.tracks.insert(data.tracks.begin(), t);
@@ -100,6 +103,20 @@ void Document::addTrack(TrackType type) {
         data.tracks.push_back(t);
     }
     selectedTrackId = t.id;
+    commit();
+}
+
+void Document::moveTrack(int id,int destination) {
+    auto& tracks=data.tracks;
+    auto it=std::find_if(tracks.begin(),tracks.end(),[id](const Track& t){return t.id==id;});
+    if(it==tracks.end()) return;
+    destination=std::clamp(destination,0,int(tracks.size())-1);
+    if(it==tracks.begin()+destination) return;
+    checkpoint("Mover pista");
+    Track track=std::move(*it);
+    tracks.erase(it);
+    tracks.insert(tracks.begin()+destination,std::move(track));
+    selectedTrackId=id;
     commit();
 }
 
@@ -145,6 +162,7 @@ int Document::addMediaToTimeline(int mediaId, Time at, int preferredTrackId) {
         e.length = len;
         e.groupId = group;
         e.selected = true;
+        data.activeEventId = e.id;
         vt->events.push_back(e);
     }
     if (media.hasAudio && !media.isImage) {
@@ -156,6 +174,7 @@ int Document::addMediaToTimeline(int mediaId, Time at, int preferredTrackId) {
         e.length = len;
         e.groupId = group;
         e.selected = true;
+        if (!media.hasVideo || preferredTrackId == atr->id) data.activeEventId = e.id;
         atr->events.push_back(e);
     }
     commit();
@@ -181,6 +200,7 @@ void Document::splitAtCursor() {
             if (!(c > e.start && c < e.end()) || (anySel && !e.selected)) continue;
             Event right = e;
             right.id = data.newId();
+            if (data.activeEventId == e.id) data.activeEventId = right.id;
             Time cut = c - e.start;
             right.start = c;
             right.offset = e.offset + cut;
@@ -316,6 +336,15 @@ void Document::editEdge(int id, Edge edge, Time target) {
     commit();
 }
 
+void Document::setEventGain(int id, double gain) {
+    auto event = findEvent(id);
+    gain = std::clamp(gain, 0.0, 1.0);
+    if (!event || event->gain == gain) return;
+    checkpoint("Clip level");
+    event->gain = gain;
+    commit();
+}
+
 void Document::trimToLoop() {
     if (!hasLoop() || selectedCount() == 0) return;
     checkpoint("Trim");
@@ -337,12 +366,14 @@ void Document::trimToLoop() {
 }
 
 void Document::selectAll() {
+    data.activeEventId = 0;
     for (auto& t : data.tracks)
         for (auto& e : t.events) e.selected = true;
     emit changed();
 }
 
 void Document::deselectAll() {
+    data.activeEventId = 0;
     for (auto& t : data.tracks)
         for (auto& e : t.events) e.selected = false;
 }
@@ -357,21 +388,45 @@ void Document::groupSelected() {
     commit();
 }
 
-void Document::ungroupSelected() {
-    if (selectedCount() == 0) return;
+bool Document::ungroupSelected() {
+    Event* active = findEvent(data.activeEventId);
+    if (!active || !active->selected || !active->groupId) return false;
+    const int group = active->groupId;
     checkpoint("Remove From Group");
-    for (auto& t : data.tracks)
-        for (auto& e : t.events)
-            if (e.selected) e.groupId = 0;
+    active->groupId = 0;
+    // Keep larger custom groups intact, but clear the other half of an A/V pair.
+    Event* remaining = nullptr;
+    int count = 0;
+    for (auto& t : data.tracks) {
+        for (auto& e : t.events) {
+            e.selected = &e == active;
+            if (e.groupId == group) {
+                remaining = &e;
+                ++count;
+            }
+        }
+    }
+    if (count == 1) remaining->groupId = 0;
     commit();
+    return true;
 }
 
-void Document::moveSelectedBy(Time delta) {
-    if (selectedCount() == 0) return;
+void Document::moveSelectedBy(Time delta, int from, int to) {
+    auto source=data.findTrack(from), target=data.findTrack(to);
+    if (from!=to && (!source || !target || source->type!=target->type)) return;
+    if (!selectedCount() || (!delta && from==to)) return;
+    for (auto& t:data.tracks) for (auto& e:t.events)
+        if (e.selected) delta=std::max(delta,-e.start);
     checkpoint("Move");
-    for (auto& t : data.tracks)
-        for (auto& e : t.events)
-            if (e.selected) e.start = std::max<Time>(0, e.start + delta);
+    for (auto& t:data.tracks) for (auto& e:t.events)
+        if (e.selected) e.start+=delta;
+    // A linked counterpart moves in time but stays on its own track.
+    if (from!=to) {
+        auto& events=source->events;
+        for (const auto& e:events) if (e.selected) target->events.push_back(e);
+        events.erase(std::remove_if(events.begin(),events.end(),[](const Event& e){return e.selected;}),events.end());
+        selectedTrackId=to;
+    }
     commit();
 }
 
