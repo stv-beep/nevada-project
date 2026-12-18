@@ -53,6 +53,7 @@ public:
     std::function<void()> pause;
     void zoom(double factor, int at=-1);
     void follow();
+    void resetView();
     void showTrack(int id);
     std::function<QString(const QString&)> proxyPath;
 };

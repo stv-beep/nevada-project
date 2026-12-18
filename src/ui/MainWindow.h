@@ -29,7 +29,6 @@ class MainWindow : public QMainWindow {
     void updatePreview();
     void autosave();
     void clearBackup();
-    void loadProject(QString path,bool recovery=false);
     Time playStart=0;
     void play(double speed);
     void stop(bool rewind=false);
@@ -41,6 +40,7 @@ class MainWindow : public QMainWindow {
     void render();
     void closeEvent(QCloseEvent*) override;
 public:
-    MainWindow();
+    explicit MainWindow(bool offerRecovery=true);
+    void loadProject(QString path,bool recovery=false);
     bool verifySession();
 };

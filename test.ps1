@@ -20,7 +20,8 @@ if ($streams.Count -ne 1 -or $streams[0].width -ne 960 -or $streams[0].height -n
 }
 $backup=Get-ChildItem "$dir\data\recovery" -Filter *.nevada | Select-Object -First 1
 $project=Get-Content $backup.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($project.tracks.Count -ne 2 -or $project.recoveryCursor -ne 500000 -or $project.media[0].path -ne "input.mp4") {
+if ($project.tracks.Count -ne 2 -or $project.recoveryCursor -ne 500000 -or
+    (Get-Item -LiteralPath $project.media[0].path).FullName -ne (Join-Path $dir "input.mp4")) {
     throw "Invalid recovery project"
 }
 Invoke-NevadaTest "--smoke-test input.mp4 output.mp4 $Encoder"

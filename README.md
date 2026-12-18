@@ -1,10 +1,14 @@
 ﻿# Nevada Video Editor
 
+<img src="assets/logo.svg" alt="Nevada Video Editor" width="440">
+
 **Version 0.7.0 · Windows x64 · Early development**
 
 Nevada is a lightweight desktop video editor for cutting and mixing footage on a multitrack timeline. Its editing workflow and keyboard shortcuts are inspired by VEGAS Pro 19. You can trim linked video and audio, blend two shots by overlapping them, and export an MP4 at up to **3840 × 2160 at 60 fps**.
 
 Nevada uses C++17, Qt Widgets and FFmpeg. It scales down the preview to reduce processing work and renders from the original media. The current interface is in Spanish.
+
+Project artwork is available as a [transparent horizontal logo](assets/logo.png), a [vector symbol](assets/icon.svg) and a [promotional banner](assets/banner.png).
 
 ![Nevada 0.4.1 showing a continuous strip of video thumbnails, linked audio and track handles](docs/nevada-0.4.1.png)
 
@@ -105,7 +109,7 @@ Recovery files live in `data/recovery/` beside the executable. A normal save or 
 5. Drag an upper corner handle to fade the picture or sound independently. To blend two shots, drag the start of the second shot over the end of the first.
 6. Press **Ctrl + S** to save the project. Press **Ctrl + M** to choose an export preset, encoder, bitrate and output file.
 
-A `.nevada` project is a JSON file that references the original media. Keep the source files in place. Nevada cannot open VEGAS `.veg` projects.
+A `.nevada` project references the original media. Open it with **Ctrl + O**, or use **Open with** in Windows Explorer and select the current `Nevada.exe`. If a source file has moved, select its new location when prompted and save the project to keep the updated path. Nevada cannot open VEGAS `.veg` projects.
 
 ## Keyboard and mouse controls
 

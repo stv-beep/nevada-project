@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/branding">
+        <file>icon.png</file>
+    </qresource>
+</RCC>

@@ -8,7 +8,7 @@
 #include <QtWidgets>
 #include <windows.h>
 
-MainWindow::MainWindow():
+MainWindow::MainWindow(bool offerRecovery):
     storage((QCoreApplication::arguments().contains("--ui-test")?QDir::currentPath():QCoreApplication::applicationDirPath())+"/data"),
     proxies(storage+"/proxies"){
     QDir().mkpath(storage+"/recovery");
@@ -283,7 +283,7 @@ MainWindow::MainWindow():
     connect(backupTimer,&QTimer::timeout,this,&MainWindow::autosave);
     backupTimer->start(30000);
     connect(&d,&Document::stateChanged,this,[this]{pendingBackup=d.modified;});
-    if(!QCoreApplication::arguments().contains("--ui-test")){
+    if(offerRecovery && !QCoreApplication::arguments().contains("--ui-test")){
         QDir dir(storage+"/recovery");
         auto files=dir.entryInfoList({"*.nevada"},QDir::Files,QDir::Time);
         for(auto recent:files){
@@ -354,7 +354,7 @@ void MainWindow::importMedia(QStringList files,Time at,int track){
         if(!QFileInfo(path).isFile()) continue;
         MediaInfo m;
         QString error;
-        if(!MediaProbe::probe(path,m,&error)){
+        if(!MediaProbe::probe(QFileInfo(path).absoluteFilePath(),m,&error)){
             QMessageBox::warning(this,"Importar",path+"\n"+error);
             continue;
         }
@@ -438,8 +438,9 @@ void MainWindow::clearBackup(){
 }
 
 void MainWindow::loadProject(QString path,bool recovery){
+    path=QFileInfo(path).absoluteFilePath();
     QFile file(path);
-    if(!file.open(QIODevice::ReadOnly)){QMessageBox::warning(this,"Abrir",file.errorString());return;}
+    if(!file.open(QIODevice::ReadOnly)){QMessageBox::warning(this,"Abrir",path+"\n"+file.errorString());return;}
     auto obj=QJsonDocument::fromJson(file.readAll()).object();
     auto data=ProjectData::fromJson(obj);
     if(obj["format"]!="nevada-project"||obj["version"].toInt()!=1||data.fps.value()<1||
@@ -447,11 +448,29 @@ void MainWindow::loadProject(QString path,bool recovery){
         QMessageBox::warning(this,"Abrir","Formato de proyecto no válido.");
         return;
     }
-    for(auto& m:data.media){
-        if(!QFileInfo(m.path).isFile()||!MediaProbe::probe(m.path,m)){
-            QMessageBox::warning(this,"Medio no disponible",m.path);
-            return;
+    const QString sourceProject=recovery?obj["recoverySource"].toString():path;
+    const QDir projectDir=sourceProject.isEmpty()?QDir::current():QFileInfo(sourceProject).absoluteDir();
+    bool relinked=false;
+    for(auto& medium:data.media){
+        const QString original=medium.path;
+        QString candidate=projectDir.absoluteFilePath(original);
+        // Older projects could store paths relative to the application's working directory.
+        if(!QFileInfo(candidate).isFile() && QFileInfo(original).isFile())
+            candidate=QFileInfo(original).absoluteFilePath();
+        MediaInfo probed;
+        while(true){
+            QString error;
+            probed=MediaInfo{};
+            if(QFileInfo(candidate).isFile() && MediaProbe::probe(candidate,probed,&error)) break;
+            if(error.isEmpty()) error="Archivo no encontrado";
+            candidate=QFileDialog::getOpenFileName(this,
+                "Localizar "+QFileInfo(original).fileName()+" · "+error,
+                projectDir.absolutePath(),"Todos los archivos (*)");
+            if(candidate.isEmpty()) return;
+            relinked=true;
         }
+        probed.id=medium.id;
+        medium=std::move(probed);
     }
     file.close();
     if(path!=recoveryFile) clearBackup();
@@ -468,10 +487,13 @@ void MainWindow::loadProject(QString path,bool recovery){
             if(oldLock.tryLock()) QFile::rename(path,old.absolutePath()+"/restored-"+old.fileName());
         }
         d.cursor=std::clamp<Time>(Time(obj["recoveryCursor"].toDouble()),0,d.data.duration());
-    } else d.filePath=path;
+    } else{
+        d.filePath=path;
+        d.modified=relinked;
+    }
     d.selectedTrackId=d.data.tracks.empty()?0:d.data.tracks.front().id;
     d.commit();
-    timeline->follow();
+    timeline->resetView();
 }
 
 // Run only with --ui-test in the isolated test directory.

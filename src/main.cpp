@@ -1,5 +1,7 @@
 ﻿#include <QApplication>
 #include "Benchmark.h"
+#include <QIcon>
+#include <shobjidl.h>
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
 #include "core/Document.h"
@@ -240,14 +242,19 @@ static int smokeTest(const QStringList& args) {
 }
 
 int main(int argc,char** argv){
+    // Use the same taskbar identity when started directly or through a project file.
+    SetCurrentProcessExplicitAppUserModelID(L"NevadaProject.Nevada");
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication app(argc,argv);
     app.setApplicationName("Nevada");
     app.setApplicationVersion(NEVADA_VERSION);
+    app.setWindowIcon(QIcon(":/branding/icon.png"));
     Theme::apply(app);
     if(app.arguments().value(1)=="--smoke-test") return smokeTest(app.arguments());
     if(app.arguments().value(1)=="--benchmark") return benchmark(app.arguments());
-    MainWindow window;
+    const auto args=app.arguments();
+    const QString projectPath=args.size()==2 && !args[1].startsWith('-')?args[1]:QString();
+    MainWindow window(projectPath.isEmpty());
     if(app.arguments().value(1)=="--ui-test"){
         const auto args=app.arguments();
         if(args.size()!=4 || QFile::exists(args[3])) return 2;
@@ -356,5 +363,6 @@ int main(int argc,char** argv){
         return app.exec();
     }
     window.showMaximized();
+    if(!projectPath.isEmpty()) window.loadProject(projectPath);
     return app.exec();
 }

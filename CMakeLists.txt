@@ -4,6 +4,7 @@ project(Nevada VERSION 0.7.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 # All dependencies are portable and live in ./deps (see build.ps1)
 set(NEVADA_DEPS "${CMAKE_SOURCE_DIR}/deps" CACHE PATH "Portable dependencies folder")
@@ -37,9 +38,12 @@ set(SOURCES
 )
 
 add_executable(Nevada WIN32 ${SOURCES})
-target_include_directories(Nevada PRIVATE src)
-target_link_libraries(Nevada PRIVATE Qt5::Core Qt5::Gui Qt5::Widgets Qt5::Concurrent ffmpeg winmm)
-target_compile_definitions(Nevada PRIVATE NEVADA_VERSION="${PROJECT_VERSION}" __STDC_CONSTANT_MACROS)
+target_sources(Nevada PRIVATE assets/nevada.qrc assets/nevada.rc)
+set_source_files_properties(assets/nevada.rc PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/nevada.ico")
+target_include_directories(Nevada PRIVATE src assets)
+target_link_libraries(Nevada PRIVATE Qt5::Core Qt5::Gui Qt5::Widgets Qt5::Concurrent ffmpeg winmm shell32)
+target_compile_definitions(Nevada PRIVATE NEVADA_VERSION="${PROJECT_VERSION}" __STDC_CONSTANT_MACROS _WIN32_WINNT=0x0601)
 if(MINGW)
     target_compile_options(Nevada PRIVATE -Wall -Wno-deprecated-declarations)
 endif()

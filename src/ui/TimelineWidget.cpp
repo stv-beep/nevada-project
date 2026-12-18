@@ -569,6 +569,13 @@ void TimelineWidget::showTrack(int id){
         if(d.data.tracks[i].id==id) top=std::clamp(top,std::max(0,i-rows+1),i);
     update();
 }
+void TimelineWidget::resetView(){
+    zoomTimer.stop();
+    scroll=0;
+    top=0;
+    follow();
+}
+
 void TimelineWidget::follow(){
     int px=x(d.cursor);
     if(px<head||px>=width()) scroll=std::max(0,scroll+px-head-(width()-head)/4);
