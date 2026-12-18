@@ -1,8 +1,9 @@
 ﻿#include <QApplication>
 #include "Benchmark.h"
 #include <QIcon>
-#include <shobjidl.h>
+#include "ui/TaskbarIdentity.h"
 #include "ui/MainWindow.h"
+#include "ui/Language.h"
 #include "ui/Theme.h"
 #include "core/Document.h"
 #include "engine/Renderer.h"
@@ -15,6 +16,7 @@
 #include <QMouseEvent>
 #include <QMenu>
 #include <QDialog>
+#include <QPlainTextEdit>
 #include <QDoubleSpinBox>
 #include <QSlider>
 #include <QDir>
@@ -28,6 +30,11 @@ static int smokeTest(const QStringList& args) {
         if(option.name==args[4]) available=true;
     if(!available) return 8;
     Document d;
+    auto smoothing=d.data.toJson();
+    smoothing.remove("smoothGaps");
+    if(d.data.smoothGaps || ProjectData::fromJson(smoothing).smoothGaps) return 69;
+    smoothing["smoothGaps"]=true;
+    if(!ProjectData::fromJson(smoothing).smoothGaps) return 70;
     MediaInfo m;
     if(!MediaProbe::probe(args[2],m) || !m.hasVideo || !m.hasAudio) return 3;
     m.id=d.data.newId();
@@ -201,6 +208,12 @@ static int smokeTest(const QStringList& args) {
     settings.end=p.duration();
     Renderer render(std::make_shared<ProjectData>(p),settings);
     bool ok=false;
+    bool reportedLastFrame=false;
+    QObject::connect(&render,&Renderer::progress,
+        [&](int frame,int total,double,qint64 timelineTime,int layers,bool cpuComposition){
+            if(frame==total && total==60)
+                reportedLastFrame=timelineTime==frameToTime(59,settings.fps) && layers==1 && cpuComposition;
+        });
     QObject::connect(&render,&Renderer::done,[&](bool success,QString message){
         ok=success;
         if(!ok) qWarning("%s",qPrintable(message));
@@ -208,8 +221,41 @@ static int smokeTest(const QStringList& args) {
     render.start();
     render.wait();
     if(!ok) return 7;
+    if(!reportedLastFrame) return 68;
     VideoDecoder output;
     if(!output.open(args[3],false) || !checkFrame(output.frameAt(950000,960,540))) return 57;
+    Document titles;
+    titles.data=p;
+    TitleStyle style;
+    style.text="Nevada\nEdición";
+    style.color=QColor("#fa20b0");
+    style.y=48;
+    style.size=15;
+    const int titleId=titles.addTitle(0,titles.data.tracks.front().id,style);
+    if(titles.data.tracks.size()!=3 || !titles.findEvent(titleId)->title) return 71;
+    titles.editEdge(titleId,Edge::End,kSecond/2);
+    titles.editEdge(titleId,Edge::FadeIn,kSecond/10);
+    if(titles.findEvent(titleId)->length!=kSecond/2 || titles.findEvent(titleId)->fadeIn!=kSecond/10) return 72;
+    auto withTitle=ProjectData::fromJson(titles.data.toJson());
+    if(!withTitle.tracks.front().events.front().title ||
+       !(*withTitle.tracks.front().events.front().title==style)) return 73;
+    withTitle.media=p.media;
+    withTitle.fillFrame=true;
+    auto hasTitlePixels=[](const QImage& image){
+        if(image.isNull()) return false;
+        int marked=0;
+        for(int y=image.height()/4;y<image.height()*3/4;y+=2){
+            for(int x=image.width()/4;x<image.width()*3/4;x+=2){
+                QRgb c=image.pixel(x,y);
+                if(qRed(c)>215 && qGreen(c)<65 && qBlue(c)>135 && qBlue(c)<210 && ++marked>=30)
+                    return true;
+            }
+        }
+        return false;
+    };
+    if(comp.layersAt(withTitle,0,1080,1920).size()!=0 ||
+       comp.layersAt(withTitle,150000,1080,1920).size()!=2 ||
+       !hasTitlePixels(comp.compose(withTitle,150000,540,960))) return 74;
     p.fillFrame=true;
     p.tracks[0].events.front().fadeIn=0;
     for(const auto& preset:outputPresets()){
@@ -219,15 +265,17 @@ static int smokeTest(const QStringList& args) {
         QString path=args[3]+QString(".%1x%2-%3").arg(preset.width).arg(preset.height).arg(preset.fps);
         if(preset.still()){
             path+=".png";
-            auto image=comp.compose(p,100000,preset.width,preset.height);
-            if(QFile::exists(path) || !image.save(path) || QImage(path).size()!=QSize(3000,3000)) return 63;
+            auto image=comp.compose(withTitle,150000,preset.width,preset.height);
+            if(QFile::exists(path) || !image.save(path) || QImage(path).size()!=QSize(3000,3000) ||
+               !hasTitlePixels(QImage(path))) return 63;
             continue;
         }
         preset.apply(settings);
         settings.path=path+".mp4";
         settings.end=200000;
         if(QFile::exists(settings.path)) return 64;
-        Renderer sample(std::make_shared<ProjectData>(p),settings);
+        const bool includeTitle=preset.width==1080 && preset.height==1920 && preset.fps==60;
+        Renderer sample(std::make_shared<ProjectData>(includeTitle?withTitle:p),settings);
         bool success=false;
         QObject::connect(&sample,&Renderer::done,[&](bool result,QString){success=result;});
         sample.start();
@@ -237,27 +285,32 @@ static int smokeTest(const QStringList& args) {
         if(!decoded.open(settings.path,false) || decoded.width()!=preset.width || decoded.height()!=preset.height) return 66;
         auto frame=decoded.frameAt(100000,180,180);
         if(frame.isNull() || qGray(frame.pixel(90,10))<15) return 67;
+        if(includeTitle && !hasTitlePixels(decoded.frameAt(150000,540,960))) return 75;
     }
     return 0;
 }
 
 int main(int argc,char** argv){
     // Use the same taskbar identity when started directly or through a project file.
-    SetCurrentProcessExplicitAppUserModelID(L"NevadaProject.Nevada");
+    TaskbarIdentity::setProcessIdentity();
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication app(argc,argv);
     app.setApplicationName("Nevada");
     app.setApplicationVersion(NEVADA_VERSION);
     app.setWindowIcon(QIcon(":/branding/icon.png"));
+    Ui::initializeLanguage(app);
     Theme::apply(app);
     if(app.arguments().value(1)=="--smoke-test") return smokeTest(app.arguments());
-    if(app.arguments().value(1)=="--benchmark") return benchmark(app.arguments());
+    if(app.arguments().value(1)=="--benchmark" || app.arguments().value(1)=="--benchmark-render")
+        return benchmark(app.arguments());
     const auto args=app.arguments();
     const QString projectPath=args.size()==2 && !args[1].startsWith('-')?args[1]:QString();
     MainWindow window(projectPath.isEmpty());
+    TaskbarIdentity taskbar(reinterpret_cast<HWND>(window.winId()));
     if(app.arguments().value(1)=="--ui-test"){
         const auto args=app.arguments();
-        if(args.size()!=4 || QFile::exists(args[3])) return 2;
+        if((args.size()!=4 && args.size()!=5) || QFile::exists(args[3])) return 2;
+        if(!taskbar.configured()) return 81;
         window.show();
         auto timeline=window.findChild<QWidget*>("timeline");
         if(!timeline) return 3;
@@ -287,7 +340,7 @@ int main(int argc,char** argv){
             QTimer::singleShot(0,editor,[&]{
                 auto menu=editor->findChild<QMenu*>();
                 if(!menu) return;
-                for(auto action:menu->actions()) if(action->text()==name){
+                for(auto action:menu->actions()) if(action->text()==Ui::text(name)){
                     if(name=="Pan/Crop…") QTimer::singleShot(0,editor,[&]{
                         auto dialog=editor->findChild<QDialog*>();
                         if(!dialog) return;
@@ -300,6 +353,15 @@ int main(int argc,char** argv){
                         zoom->setValue(145);
                         dialog->grab().save("pan.png");
                         dialog->accept();
+                    });
+                    if(name=="Añadir texto…" || name=="Editar texto…") QTimer::singleShot(0,editor,[&]{
+                        auto dialog=editor->findChild<QDialog*>("titleEditor");
+                        if(!dialog) return;
+                        if(auto text=dialog->findChild<QPlainTextEdit*>("titleText")){
+                            text->setPlainText(name=="Añadir texto…"?"Nevada":"Edición");
+                            if(name=="Editar texto…") dialog->grab().save("titles.png");
+                            dialog->accept();
+                        }else dialog->reject();
                     });
                     action->trigger();
                     found=true;
@@ -353,6 +415,15 @@ int main(int argc,char** argv){
         if(videos[0].pan.size()!=2 || videos[0].pan.rbegin()->second.values[0]!=145 ||
            !audios[0].pan.empty() || !videos[1].pan.empty()) return 59;
         for(int i=0;i<5;++i) if(!triggerShortcut("Ctrl+Z")) return 39;
+        if(!menuAction("Añadir texto…") || !menuAction("Editar texto…",{590,82})) return 76;
+        backup->trigger();
+        if(!saved.open(QIODevice::ReadOnly)) return 77;
+        auto titled=ProjectData::fromJson(QJsonDocument::fromJson(saved.readAll()).object());
+        saved.close();
+        if(titled.tracks.size()!=3 || titled.tracks.front().events.size()!=1) return 78;
+        const auto& title=titled.tracks.front().events.front().title;
+        if(!title || title->text!="Edición") return 79;
+        if(!triggerShortcut("Ctrl+Z") || !triggerShortcut("Ctrl+Z")) return 80;
         backup->trigger();
         window.grab();
         QTimer::singleShot(1800,&window,[&window]{window.grab();});

@@ -1,5 +1,7 @@
 ﻿#include "TimelineWidget.h"
+#include "ui/Language.h"
 #include "PanCrop.h"
+#include "TitleEditor.h"
 #include "MediaPoolWidget.h"
 #include "Theme.h"
 #include <QtWidgets>
@@ -11,9 +13,9 @@ int gainY(double gain){
     return gainTop+qRound((1.-std::clamp(gain,0.,1.))*gainRange);
 }
 QString gainLabel(bool video,double gain){
-    if(video) return QString("Opacidad %1 %").arg(gain*100,0,'f',1);
-    if(gain<=0) return "Silencio";
-    return QString("Volumen %1 % (%2 dB)").arg(gain*100,0,'f',1).arg(20*std::log10(gain),0,'f',1);
+    if(video) return QString(Ui::text("Opacidad %1 %")).arg(gain*100,0,'f',1);
+    if(gain<=0) return Ui::text("Silencio");
+    return QString(Ui::text("Volumen %1 % (%2 dB)")).arg(gain*100,0,'f',1).arg(20*std::log10(gain),0,'f',1);
 }
 }
 
@@ -111,7 +113,8 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
             Time t=ev.start+(ev.selected?delta:0);
             Event current=ev;
             current.start=t;
-            Time overlap=d.data.autoCrossfade && previous?overlapDuration(*previous,current):0;
+            Time overlap=d.data.autoCrossfade && previous && !previous->title && !current.title
+                ?overlapDuration(*previous,current):0;
             previous=current;
             QRect box(x(t),y+3,std::max(2,x(t+ev.length)-x(t)),row-8);
             if(box.right()<head || box.left()>=width()){
@@ -124,7 +127,7 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
                 }
                 continue;
             }
-            p.fillRect(box,color);
+            p.fillRect(box,ev.title?QColor("#554275"):color);
             p.fillRect(box.x(),box.y(),box.width(),21,color.darker(135));
             p.setPen(QPen(ev.selected?Theme::eventSelected():color.lighter(145),ev.selected?2:1));
             p.drawRect(box.adjusted(1,1,-1,-1));
@@ -148,8 +151,15 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
                 p.drawText(title,Qt::AlignRight|Qt::AlignTop,formatTimecode(ev.length,d.data.fps));
                 title.adjust(0,0,-94,0);
             }
-            p.drawText(title,Qt::AlignLeft|Qt::AlignTop,fontMetrics().elidedText(m?m->fileName():"?",Qt::ElideMiddle,std::max(0,title.width())));
-            if(video && m){
+            const auto name=ev.title?QString(Ui::text("Texto · "))+ev.title->text.simplified():(m?m->fileName():"?");
+            p.drawText(title,Qt::AlignLeft|Qt::AlignTop,fontMetrics().elidedText(name,Qt::ElideMiddle,std::max(0,title.width())));
+            if(ev.title){
+                const int left=std::max(head,box.left())+8;
+                const QRect body(left,box.top()+26,std::max(0,box.right()-left-8),box.height()-31);
+                p.setPen(ev.title->color);
+                p.drawText(body,Qt::AlignLeft|Qt::AlignVCenter,
+                           fontMetrics().elidedText(ev.title->text.simplified(),Qt::ElideRight,body.width()));
+            } else if(video && m){
                 auto media=*m;
                 if(proxyPath) media.proxyPath=proxyPath(m->path);
                 thumbs.draw(p,media,ev,box.adjusted(2,22,-2,-2),scale,QRect(head,y,width()-head,row));
@@ -220,6 +230,13 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
     p.setPen(Theme::cursor());
     p.drawLine(x(d.cursor),0,x(d.cursor),height());
     p.fillRect(x(d.cursor)-4,0,9,6,Qt::white);
+    if(renderPosition){
+        const int px=x(*renderPosition);
+        const QColor renderColor("#ffb454");
+        p.setPen(QPen(renderColor,2,Qt::DashLine));
+        p.drawLine(px,ruler,px,height());
+        p.fillRect(px-3,ruler-10,7,10,renderColor);
+    }
     thumbs.endFrame();
     if(dropIndex>=0){
         p.setClipping(false);
@@ -376,20 +393,20 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
             int y=(e->y()-ruler)%row;
             bool button=y>=37 && y<62 && e->x()>=12 && e->x()<77;
             setCursor(button?Qt::PointingHandCursor:Qt::OpenHandCursor);
-            setToolTip(button?(e->x()<45?"Silenciar":"Solo"):"Arrastra para cambiar el orden · Clic derecho para ver opciones");
+            setToolTip(button?(e->x()<45?Ui::text("Silenciar"):"Solo"):Ui::text("Arrastra para cambiar el orden · Clic derecho para ver opciones"));
             return;
         }
         auto handle=handleAt(e->pos());
         if(!handle){
             if(auto ev=gainAt(e->pos())){
                 setCursor(Qt::SizeVerCursor);
-                setToolTip(gainLabel(trackAt(e->y())->type==TrackType::Video,ev->gain)+" · Arrastra arriba o abajo");
+                setToolTip(gainLabel(trackAt(e->y())->type==TrackType::Video,ev->gain)+Ui::text(" · Arrastra arriba o abajo"));
             }else{ unsetCursor(); setToolTip({}); }
             return;
         }
         bool fade=handle->edge==Edge::FadeIn || handle->edge==Edge::FadeOut;
         setCursor(fade?Qt::PointingHandCursor:Qt::SizeHorCursor);
-        setToolTip(fade?"Arrastra para ajustar el fundido":"Arrastra para recortar o recuperar material");
+        setToolTip(fade?Ui::text("Arrastra para ajustar el fundido"):Ui::text("Arrastra para recortar o recuperar material"));
         return;
     }
     if(selecting) d.setLoop(anchor,timeAt(e->x()));
@@ -472,6 +489,15 @@ void TimelineWidget::positionTrack(int y){
     update();
 }
 
+void TimelineWidget::addTitle(Time at,int track){
+    pause();
+    TitleStyle style;
+    style.text=Ui::text("Título");
+    if(!editTitle(this,d.data,at,0,style)) return;
+    d.addTitle(at,track,style);
+    showTrack(d.selectedTrackId);
+}
+
 void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
     if(headerId || moving || drag || gainDrag) return;
     pause();
@@ -480,10 +506,24 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
     if(track) d.selectedTrackId=track->id;
     update();
     QMenu menu(this);
+    if(!track || track->type==TrackType::Video){
+        const auto timestamp=e->x()<head?d.cursor:timeAt(e->x());
+        auto title=menu.addAction(Ui::text("Añadir texto…"));
+        connect(title,&QAction::triggered,this,[this,timestamp,id=track?track->id:0]{addTitle(timestamp,id);});
+    }
     if(auto ev=eventAt(e->pos())){
         int id=ev->id;
         bool video=track->type==TrackType::Video;
-        if(video){
+        if(ev->title){
+            auto edit=menu.addAction(Ui::text("Editar texto…"));
+            connect(edit,&QAction::triggered,this,[this,id]{
+                const auto clip=d.findEvent(id);
+                if(!clip || !clip->title) return;
+                auto style=*clip->title;
+                auto at=std::clamp(d.cursor,clip->start,std::max(clip->start,clip->end()-d.frameTime()));
+                if(editTitle(this,d.data,at,id,style)) d.setTitle(id,style);
+            });
+        }else if(video){
             auto pan=menu.addAction("Pan/Crop…");
             connect(pan,&QAction::triggered,this,[this,id]{
                 auto ev=d.findEvent(id);
@@ -491,16 +531,16 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
                 if(media) editPanCrop(this,d,id,proxyPath?proxyPath(media->path):QString());
             });
         }
-        QString label=video?"Opacidad del clip":"Volumen del clip";
+        QString label=video?Ui::text("Opacidad del clip"):Ui::text("Volumen del clip");
         auto adjust=menu.addAction(label+"…");
         connect(adjust,&QAction::triggered,this,[this,id,label]{
             auto clip=d.findEvent(id);
             if(!clip) return;
             bool ok=false;
-            double value=QInputDialog::getDouble(this,label,"Porcentaje (0–100)",clip->gain*100,0,100,1,&ok);
+            double value=QInputDialog::getDouble(this,label,Ui::text("Porcentaje (0–100)"),clip->gain*100,0,100,1,&ok);
             if(ok) d.setEventGain(id,value/100.);
         });
-        auto reset=menu.addAction(video?"Restablecer opacidad":"Restablecer volumen");
+        auto reset=menu.addAction(video?Ui::text("Restablecer opacidad"):Ui::text("Restablecer volumen"));
         reset->setEnabled(ev->gain!=1.);
         connect(reset,&QAction::triggered,this,[this,id]{d.setEventGain(id,1.);});
         menu.addSeparator();
@@ -512,18 +552,18 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
             showTrack(d.selectedTrackId);
         });
     };
-    add("Añadir pista de vídeo",TrackType::Video);
-    add("Añadir pista de audio",TrackType::Audio);
+    add(Ui::text("Añadir pista de vídeo"),TrackType::Video);
+    add(Ui::text("Añadir pista de audio"),TrackType::Audio);
     if(track){
         menu.addSeparator();
         int id=track->id;
-        auto rename=menu.addAction("Renombrar pista…");
+        auto rename=menu.addAction(Ui::text("Renombrar pista…"));
         connect(rename,&QAction::triggered,this,[this,id]{
             auto t=d.data.findTrack(id);
             if(!t) return;
-            auto name=QInputDialog::getText(this,"Renombrar pista","Nombre",QLineEdit::Normal,t->name).trimmed();
+            auto name=QInputDialog::getText(this,Ui::text("Renombrar pista"),Ui::text("Nombre"),QLineEdit::Normal,t->name).trimmed();
             if(!name.isEmpty() && name!=t->name){
-                d.checkpoint("Renombrar pista");
+                d.checkpoint(Ui::text("Renombrar pista"));
                 t->name=name;
                 d.commit();
             }
@@ -533,11 +573,11 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
             a->setEnabled(destination>=0 && destination<int(d.data.tracks.size()));
             connect(a,&QAction::triggered,this,[this,id,destination]{d.moveTrack(id,destination);showTrack(id);});
         };
-        move("Subir pista",index-1);
-        move("Bajar pista",index+1);
+        move(Ui::text("Subir pista"),index-1);
+        move(Ui::text("Bajar pista"),index+1);
         menu.addSeparator();
         for(bool solo:{false,true}){
-            auto a=menu.addAction(solo?"Solo":"Silenciar");
+            auto a=menu.addAction(solo?"Solo":Ui::text("Silenciar"));
             a->setCheckable(true);
             a->setChecked(solo?track->solo:track->mute);
             connect(a,&QAction::triggered,this,[this,id,solo](bool checked){
@@ -549,7 +589,7 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
             });
         }
         menu.addSeparator();
-        auto remove=menu.addAction("Eliminar pista");
+        auto remove=menu.addAction(Ui::text("Eliminar pista"));
         connect(remove,&QAction::triggered,this,[this]{d.deleteSelectedTrack();showTrack(d.selectedTrackId);});
     }
     menu.exec(e->globalPos());
@@ -569,6 +609,22 @@ void TimelineWidget::showTrack(int id){
         if(d.data.tracks[i].id==id) top=std::clamp(top,std::max(0,i-rows+1),i);
     update();
 }
+void TimelineWidget::setRenderPosition(std::optional<Time> position){
+    if(position){
+        if(!renderPosition){
+            zoomTimer.stop();
+            scrollBeforeRender=scroll;
+        }
+        const int px=x(*position);
+        if(width()>head && (px<head || px>=width()-16))
+            scroll=std::max(0,scroll+px-head-(width()-head)/4);
+    }else if(renderPosition){
+        scroll=scrollBeforeRender;
+    }
+    renderPosition=position;
+    update();
+}
+
 void TimelineWidget::resetView(){
     zoomTimer.stop();
     scroll=0;

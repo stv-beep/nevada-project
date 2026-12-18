@@ -30,7 +30,7 @@ public:
     void setSeekThreshold(Time gap){m_seekThreshold=gap;}
 
     // Convenience: decoded frame scaled to w x h as QImage (Format_ARGB32).
-    QImage frameAt(Time t, int w, int h);
+    QImage frameAt(Time t, int w, int h, qint64* decodeNs=nullptr);
 
     // Scale the current decoded frame into dst (dst must be allocated: format/width/height/data).
     bool scaleInto(AVFrame* src, AVFrame* dst);

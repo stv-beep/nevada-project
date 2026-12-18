@@ -1,4 +1,6 @@
 ﻿#include "MainWindow.h"
+#include "ui/Language.h"
+#include "RenderUsage.h"
 #include "MediaPoolWidget.h"
 #include "PreviewWidget.h"
 #include "TimelineWidget.h"
@@ -34,21 +36,21 @@ MainWindow::MainWindow(bool offerRecovery):
         panels->addWidget(box);
         return layout;
     };
-    auto media=panel("Medios del proyecto",pool);
-    auto hint=new QLabel("Arrastra archivos aquí   ·   Doble clic para insertar en el cursor");
+    auto media=panel(Ui::text("Medios del proyecto"),pool);
+    auto hint=new QLabel(Ui::text("Arrastra archivos aquí   ·   Doble clic para insertar en el cursor"));
     hint->setStyleSheet("padding:8px; color:#bdbdbd");
     media->addWidget(hint);
-    auto monitor=panel("Vista previa",preview);
+    auto monitor=panel(Ui::text("Vista previa"),preview);
     auto controls=new QHBoxLayout;
     controls->setContentsMargins(6,2,6,2);
     canvas=new QComboBox;
-    canvas->setToolTip("Formato del proyecto y de la vista previa");
+    canvas->setToolTip(Ui::text("Formato del proyecto y de la vista previa"));
     canvas->addItem("16:9 · Horizontal",QSize(1920,1080));
     canvas->addItem("9:16 · Shorts",QSize(1080,1920));
-    canvas->addItem("1:1 · Cuadrado",QSize(1080,1080));
+    canvas->addItem(Ui::text("1:1 · Cuadrado"),QSize(1080,1080));
     framing=new QComboBox;
-    framing->addItems({"Ajustar","Rellenar"});
-    framing->setToolTip("Ajustar conserva la imagen completa. Rellenar recorta los bordes sin deformarla.");
+    framing->addItems({Ui::text("Ajustar"),Ui::text("Rellenar")});
+    framing->setToolTip(Ui::text("Ajustar conserva la imagen completa. Rellenar recorta los bordes sin deformarla."));
     for(auto box:{canvas,framing}){
         box->setFocusPolicy(Qt::NoFocus);
         controls->addWidget(box);
@@ -57,7 +59,7 @@ MainWindow::MainWindow(bool offerRecovery):
         auto size=canvas->itemData(index).toSize();
         if(size==QSize(d.data.width,d.data.height)) return;
         stop();
-        d.checkpoint("Formato del proyecto");
+        d.checkpoint(Ui::text("Formato del proyecto"));
         d.data.width=size.width();
         d.data.height=size.height();
         d.data.fillFrame=index!=0;
@@ -66,24 +68,24 @@ MainWindow::MainWindow(bool offerRecovery):
     connect(framing,qOverload<int>(&QComboBox::activated),this,[this](int index){
         if(bool(index)==d.data.fillFrame) return;
         stop();
-        d.checkpoint("Encuadre del proyecto");
+        d.checkpoint(Ui::text("Encuadre del proyecto"));
         d.data.fillFrame=index!=0;
         d.commit();
     });
-    controls->addWidget(new QLabel("Calidad"));
+    controls->addWidget(new QLabel(Ui::text("Calidad")));
     quality=new QComboBox;
-    quality->addItems({"Auto · 540p","Borrador · 360p","Vista previa · 540p","Buena · 720p","Óptima · 1080p"});
+    quality->addItems({"Auto · 540p",Ui::text("Borrador · 360p"),Ui::text("Vista previa · 540p"),Ui::text("Buena · 720p"),Ui::text("Óptima · 1080p")});
     quality->setFocusPolicy(Qt::NoFocus);
     controls->addWidget(quality);
     useProxies=new QCheckBox("Proxies 4K");
     useProxies->setChecked(true);
     useProxies->setFocusPolicy(Qt::NoFocus);
-    useProxies->setToolTip("Generar copias ligeras para la vista previa. El render siempre usa los originales.");
+    useProxies->setToolTip(Ui::text("Generar copias ligeras para la vista previa. El render siempre usa los originales."));
     controls->addWidget(useProxies);
     controls->addStretch();
     fpsLabel=new QLabel("— fps");
     fpsLabel->setMinimumWidth(75);
-    fpsLabel->setToolTip("Fotogramas nuevos dibujados por segundo durante la reproducción");
+    fpsLabel->setToolTip(Ui::text("Fotogramas nuevos dibujados por segundo durante la reproducción"));
     controls->addWidget(fpsLabel);
     monitor->insertLayout(1,controls);
     proxyStatus=new QLabel;
@@ -92,7 +94,7 @@ MainWindow::MainWindow(bool offerRecovery):
     proxies.changed=[this]{
         proxies.progress();
         if(!player.isPlaying()) updatePreview();
-        else proxyStatus->setText(proxies.status()+" · se aplicará al pausar");
+        else proxyStatus->setText(proxies.status()+Ui::text(" · se aplicará al pausar"));
         timeline->update();
     };
     timeline->proxyPath=[this](const QString& path){return useProxies->isChecked()?proxies.lookup(path):QString();};
@@ -109,13 +111,13 @@ MainWindow::MainWindow(bool offerRecovery):
     panels->setSizes({530,730});
     split->setSizes({425,280});
     setCentralWidget(split);
-    auto toolbar=addToolBar("Edición");
+    auto toolbar=addToolBar(Ui::text("Edición"));
     toolbar->setMovable(false);
-    auto file=menuBar()->addMenu("&Archivo");
-    auto edit=menuBar()->addMenu("&Edición");
-    auto insert=menuBar()->addMenu("&Insertar");
-    auto nav=menuBar()->addMenu("&Reproducción");
-    auto options=menuBar()->addMenu("&Opciones");
+    auto file=menuBar()->addMenu(Ui::text("&Archivo"));
+    auto edit=menuBar()->addMenu(Ui::text("&Edición"));
+    auto insert=menuBar()->addMenu(Ui::text("&Insertar"));
+    auto nav=menuBar()->addMenu(Ui::text("&Reproducción"));
+    auto options=menuBar()->addMenu(Ui::text("&Opciones"));
     auto action=[this](QMenu* menu,QString name,QString key,std::function<void()> fn,QToolBar* bar=nullptr){
         auto a=menu->addAction(name);
         if(!key.isEmpty()) a->setShortcut(QKeySequence(key));
@@ -124,52 +126,53 @@ MainWindow::MainWindow(bool offerRecovery):
         if(bar) bar->addAction(a);
         return a;
     };
-    action(file,"Nuevo","Ctrl+N",[this]{
+    action(file,Ui::text("Nuevo"),"Ctrl+N",[this]{
         if(!confirmClose()) return;
         clearBackup();
         d.resetNew();
         d.commit();
         timeline->follow();
     });
-    action(file,"Abrir","Ctrl+O",[this]{open();},toolbar);
-    action(file,"Crear copia de recuperación","",[this]{
+    action(file,Ui::text("Abrir"),"Ctrl+O",[this]{open();},toolbar);
+    action(file,Ui::text("Crear copia de recuperación"),"",[this]{
         pendingBackup=d.modified;
         autosave();
     })->setObjectName("backupNow");
-    action(file,"Recuperar autoguardado…","",[this]{
-        auto path=QFileDialog::getOpenFileName(this,"Recuperar autoguardado",storage+"/recovery","Nevada (*.nevada)");
+    action(file,Ui::text("Recuperar autoguardado…"),"",[this]{
+        auto path=QFileDialog::getOpenFileName(this,Ui::text("Recuperar autoguardado"),storage+"/recovery","Nevada (*.nevada)");
         if(!path.isEmpty() && confirmClose()) loadProject(path,true);
     });
-    action(file,"Guardar","Ctrl+S",[this]{save();},toolbar);
-    action(file,"Guardar como…","Ctrl+Shift+S",[this]{save(true);});
-    action(file,"Importar…","Ctrl+Shift+I",[this]{
+    action(file,Ui::text("Guardar"),"Ctrl+S",[this]{save();},toolbar);
+    action(file,Ui::text("Guardar como…"),"Ctrl+Shift+S",[this]{save(true);});
+    action(file,Ui::text("Importar…"),"Ctrl+Shift+I",[this]{
         stop();
-        importMedia(QFileDialog::getOpenFileNames(this,"Importar medios",QDir::currentPath()));
+        importMedia(QFileDialog::getOpenFileNames(this,Ui::text("Importar medios"),QDir::currentPath()));
     },toolbar);
-    action(file,"Renderizar…","Ctrl+M",[this]{render();},toolbar);
+    action(file,Ui::text("Renderizar…"),"Ctrl+M",[this]{render();},toolbar);
     toolbar->addSeparator();
-    auto undo=action(edit,"Deshacer","Ctrl+Z",[this]{d.undoEdit();},toolbar);
-    auto redo=action(edit,"Rehacer","Ctrl+Y",[this]{d.redoEdit();},toolbar);
+    auto undo=action(edit,Ui::text("Deshacer"),"Ctrl+Z",[this]{d.undoEdit();},toolbar);
+    auto redo=action(edit,Ui::text("Rehacer"),"Ctrl+Y",[this]{d.redoEdit();},toolbar);
     connect(&d,&Document::stateChanged,this,[this,undo,redo]{
         undo->setEnabled(d.undo.canUndo());
         redo->setEnabled(d.undo.canRedo());
     });
-    action(edit,"Dividir","S",[this]{d.splitAtCursor();},toolbar);
-    action(edit,"Eliminar","Del",[this]{d.deleteSelected();});
-    action(edit,"Cortar","Ctrl+X",[this]{d.cutSelected();});
-    action(edit,"Copiar","Ctrl+C",[this]{d.copySelected();});
-    action(edit,"Pegar","Ctrl+V",[this]{d.paste();});
-    action(edit,"Seleccionar todo","Ctrl+A",[this]{d.selectAll();});
-    action(edit,"Agrupar","G",[this]{d.groupSelected();});
-    action(edit,"Desagrupar","U",[this]{
+    action(edit,Ui::text("Dividir"),"S",[this]{d.splitAtCursor();},toolbar);
+    action(edit,Ui::text("Eliminar"),"Del",[this]{d.deleteSelected();});
+    action(edit,Ui::text("Cortar"),"Ctrl+X",[this]{d.cutSelected();});
+    action(edit,Ui::text("Copiar"),"Ctrl+C",[this]{d.copySelected();});
+    action(edit,Ui::text("Pegar"),"Ctrl+V",[this]{d.paste();});
+    action(edit,Ui::text("Añadir texto…"),"",[this]{timeline->addTitle(d.cursor,d.selectedTrackId);});
+    action(edit,Ui::text("Seleccionar todo"),"Ctrl+A",[this]{d.selectAll();});
+    action(edit,Ui::text("Agrupar"),"G",[this]{d.groupSelected();});
+    action(edit,Ui::text("Desagrupar"),"U",[this]{
         statusBar()->showMessage(d.ungroupSelected()
-            ? "Clip desvinculado. Solo queda seleccionada la parte que elegiste."
-            : "Haz clic en el vídeo o audio enlazado que quieras separar.",3000);
+            ? Ui::text("Clip desvinculado. Solo queda seleccionada la parte que elegiste.")
+            : Ui::text("Haz clic en el vídeo o audio enlazado que quieras separar."),3000);
     });
-    action(edit,"Recortar inicio","Alt+[",[this]{d.trimStartToCursor();});
-    action(edit,"Recortar final","Alt+]",[this]{d.trimEndToCursor();});
-    action(edit,"Recortar a selección","Ctrl+T",[this]{d.trimToLoop();});
-    action(edit,"Eliminar pista activa","",[this]{d.deleteSelectedTrack();});
+    action(edit,Ui::text("Recortar inicio"),"Alt+[",[this]{d.trimStartToCursor();});
+    action(edit,Ui::text("Recortar final"),"Alt+]",[this]{d.trimEndToCursor();});
+    action(edit,Ui::text("Recortar a selección"),"Ctrl+T",[this]{d.trimToLoop();});
+    action(edit,Ui::text("Eliminar pista activa"),"",[this]{d.deleteSelectedTrack();});
     auto addTrack=[this](TrackType type){
         stop();
         d.addTrack(type);
@@ -177,67 +180,93 @@ MainWindow::MainWindow(bool offerRecovery):
         timeline->setFocus();
     };
     toolbar->addSeparator();
-    auto video=action(insert,"Añadir pista de vídeo","Ctrl+Shift+Q",[addTrack]{addTrack(TrackType::Video);},toolbar);
-    auto audio=action(insert,"Añadir pista de audio","Ctrl+Q",[addTrack]{addTrack(TrackType::Audio);},toolbar);
-    video->setIconText("+ Vídeo");
+    auto video=action(insert,Ui::text("Añadir pista de vídeo"),"Ctrl+Shift+Q",[addTrack]{addTrack(TrackType::Video);},toolbar);
+    auto audio=action(insert,Ui::text("Añadir pista de audio"),"Ctrl+Q",[addTrack]{addTrack(TrackType::Audio);},toolbar);
+    video->setIconText(Ui::text("+ Vídeo"));
     audio->setIconText("+ Audio");
     toolbar->addSeparator();
-    action(insert,"Marcador","M",[this]{d.addMarker();},toolbar);
+    action(insert,Ui::text("Marcador"),"M",[this]{d.addMarker();},toolbar);
     toolbar->addSeparator();
     auto toggle=[&](QString name,QString key,bool& flag){
         auto a=action(options,name,key,[&flag]{flag=!flag;},toolbar);
         a->setCheckable(true);
         a->setChecked(flag);
     };
-    toggle("Ajuste","F8",d.snapping);
+    toggle(Ui::text("Ajuste"),"F8",d.snapping);
     toggle("Ripple","Ctrl+L",d.autoRipple);
-    toggle("Ignorar grupos","Ctrl+Shift+U",d.ignoreGrouping);
-    toggle("Bucle","Q",d.loopPlayback);
-    auto crossfade=action(options,"Fundidos cruzados automáticos","Ctrl+Shift+X",[this]{
-        d.checkpoint("Fundidos cruzados automáticos");
+    toggle(Ui::text("Ignorar grupos"),"Ctrl+Shift+U",d.ignoreGrouping);
+    toggle(Ui::text("Bucle"),"Q",d.loopPlayback);
+    auto crossfade=action(options,Ui::text("Fundidos cruzados automáticos"),"Ctrl+Shift+X",[this]{
+        d.checkpoint(Ui::text("Fundidos cruzados automáticos"));
         d.data.autoCrossfade=!d.data.autoCrossfade;
         d.commit();
     });
     crossfade->setCheckable(true);
     connect(&d,&Document::changed,this,[this,crossfade]{crossfade->setChecked(d.data.autoCrossfade);});
-    auto smooth=action(options,"Suavizar huecos de vídeo de 50–65 fps","",[this]{
-        d.checkpoint("Suavizar huecos");
+    auto smooth=action(options,Ui::text("Suavizar huecos de vídeo de 50–65 fps"),"",[this]{
+        d.checkpoint(Ui::text("Suavizar huecos"));
         d.data.smoothGaps=!d.data.smoothGaps;
         d.commit();
     });
     smooth->setCheckable(true);
-    smooth->setToolTip("Mezcla imágenes vecinas cuando faltan fotogramas. Puede dejar una doble imagen en movimiento.");
+    smooth->setToolTip(Ui::text("Mezcla imágenes vecinas cuando faltan fotogramas. Puede dejar una doble imagen en movimiento."));
     connect(&d,&Document::changed,this,[this,smooth]{smooth->setChecked(d.data.smoothGaps);});
-    auto help=menuBar()->addMenu("A&yuda");
-    action(help,"Acerca de Nevada","",[this]{
-        QMessageBox::about(this,"Acerca de Nevada",QString("Nevada %1\nEditor de vídeo multipista para Windows x64\nQt %2 · FFmpeg %3")
+    auto languages=options->addMenu(Ui::text("Idioma / Language"));
+    languages->setObjectName("languageMenu");
+    auto languageGroup=new QActionGroup(languages);
+    const auto addLanguage=[&](const QString& name,Ui::Language language){
+        auto item=languages->addAction(name);
+        languageGroup->addAction(item);
+        item->setCheckable(true);
+        item->setData(int(language));
+        item->setChecked(Ui::preferredLanguage()==language);
+        connect(item,&QAction::triggered,this,[this,language,languageGroup]{
+            const auto previous=Ui::preferredLanguage();
+            if(previous==language) return;
+            if(!Ui::saveLanguage(language)){
+                for(auto entry:languageGroup->actions())
+                    entry->setChecked(entry->data().toInt()==int(previous));
+                QMessageBox::warning(this,Ui::text("No se pudo cambiar el idioma"),
+                    Ui::text("No se pudo guardar la preferencia de idioma."));
+                return;
+            }
+            if(language!=Ui::activeLanguage())
+                QMessageBox::information(this,Ui::text("Idioma / Language"),
+                    Ui::text("Se aplicará al volver a abrir Nevada."));
+        });
+    };
+    addLanguage("Español",Ui::Language::Spanish);
+    addLanguage("English",Ui::Language::English);
+    auto help=menuBar()->addMenu(Ui::text("A&yuda"));
+    action(help,Ui::text("Acerca de Nevada"),"",[this]{
+        QMessageBox::about(this,Ui::text("Acerca de Nevada"),QString(Ui::text("Nevada %1\nEditor de vídeo multipista para Windows x64\nQt %2 · FFmpeg %3"))
             .arg(QCoreApplication::applicationVersion(),qVersion(),av_version_info()));
     });
-    auto hw=options->addAction("Decodificación por hardware");
+    auto hw=options->addAction(Ui::text("Decodificación por hardware"));
     hw->setCheckable(true);
     hw->setChecked(true);
     connect(hw,&QAction::toggled,&player,&PlaybackEngine::setHardwareDecode);
     auto seek=[this](Time t){stop(); d.setCursor(t);};
-    action(nav,"|◀ Inicio","Ctrl+Home",[seek]{seek(0);},transport);
-    auto space=action(nav,"▶  Reproducir / detener","Space",[this]{
+    action(nav,Ui::text("|◀ Inicio"),"Ctrl+Home",[seek]{seek(0);},transport);
+    auto space=action(nav,Ui::text("▶  Reproducir / detener"),"Space",[this]{
         if(player.isPlaying()) stop(true); else play(1);
     },transport);
     space->setShortcuts({Qt::Key_Space,Qt::Key_F12});
-    auto pause=action(nav,"Ⅱ  Pausa","Return",[this]{
+    auto pause=action(nav,Ui::text("Ⅱ  Pausa"),"Return",[this]{
         if(player.isPlaying()) stop(); else play(1);
     },transport);
     pause->setShortcuts({Qt::Key_Return,Qt::Key_Enter});
-    action(nav,"■  Detener","Esc",[this]{stop(true);},transport);
-    action(nav,"Final ▶|","Ctrl+End",[this,seek]{seek(d.data.duration());},transport);
-    action(nav,"Retroceder","J",[this]{play(player.isPlaying()?std::max(-8.,std::min(-1.,player.speed()*2)):-1);});
-    action(nav,"Pausa","K",[this]{stop();});
-    action(nav,"Avanzar","L",[this]{play(player.isPlaying()?std::min(8.,std::max(1.,player.speed()*2)):1);});
-    action(nav,"Anterior","Left",[this,seek]{seek(d.snap(d.cursor-d.frameTime()));});
-    action(nav,"Siguiente","Right",[this,seek]{seek(d.snap(d.cursor+d.frameTime()));});
-    action(nav,"Corte anterior","Ctrl+Left",[this,seek]{seek(d.prevEditPoint(d.cursor));});
-    action(nav,"Corte siguiente","Ctrl+Right",[this,seek]{seek(d.nextEditPoint(d.cursor));});
-    action(nav,"Acercar","Up",[this]{timeline->zoom(1.5);});
-    action(nav,"Alejar","Down",[this]{timeline->zoom(1/1.5);});
+    action(nav,Ui::text("■  Detener"),"Esc",[this]{stop(true);},transport);
+    action(nav,Ui::text("Final ▶|"),"Ctrl+End",[this,seek]{seek(d.data.duration());},transport);
+    action(nav,Ui::text("Retroceder"),"J",[this]{play(player.isPlaying()?std::max(-8.,std::min(-1.,player.speed()*2)):-1);});
+    action(nav,Ui::text("Pausa"),"K",[this]{stop();});
+    action(nav,Ui::text("Avanzar"),"L",[this]{play(player.isPlaying()?std::min(8.,std::max(1.,player.speed()*2)):1);});
+    action(nav,Ui::text("Anterior"),"Left",[this,seek]{seek(d.snap(d.cursor-d.frameTime()));});
+    action(nav,Ui::text("Siguiente"),"Right",[this,seek]{seek(d.snap(d.cursor+d.frameTime()));});
+    action(nav,Ui::text("Corte anterior"),"Ctrl+Left",[this,seek]{seek(d.prevEditPoint(d.cursor));});
+    action(nav,Ui::text("Corte siguiente"),"Ctrl+Right",[this,seek]{seek(d.nextEditPoint(d.cursor));});
+    action(nav,Ui::text("Acercar"),"Up",[this]{timeline->zoom(1.5);});
+    action(nav,Ui::text("Alejar"),"Down",[this]{timeline->zoom(1/1.5);});
     timeline->pause=[this]{stop();};
     timeline->importFiles=[this](QStringList paths,Time t,int track){importMedia(paths,t,track);};
     connect(pool,&MediaPoolWidget::filesDropped,this,[this](QStringList paths){importMedia(paths);});
@@ -260,8 +289,8 @@ MainWindow::MainWindow(bool offerRecovery):
         if(quality->currentIndex()==0) limit=preview->videoRect().size().boundedTo(limit);
         auto size=QSize(d.data.width,d.data.height).scaled(limit,Qt::KeepAspectRatio);
         player.setPreviewSize(size.width(),size.height());
-        preview->setInfo(QString("Proyecto   %1 × %2   ·   %3 fps").arg(d.data.width).arg(d.data.height).arg(d.data.fps.value()),
-                         QString("Vista previa   %1 × %2").arg(size.width()&~1).arg(size.height()&~1));
+        preview->setInfo(QString(Ui::text("Proyecto   %1 × %2   ·   %3 fps")).arg(d.data.width).arg(d.data.height).arg(d.data.fps.value()),
+                         QString(Ui::text("Vista previa   %1 × %2")).arg(size.width()&~1).arg(size.height()&~1));
     });
     connect(&player,&PlaybackEngine::frameReady,preview,[this](const QImage& img,qint64){
         preview->setFrame(img);
@@ -292,8 +321,8 @@ MainWindow::MainWindow(bool offerRecovery):
             lock.setStaleLockTime(0);
             if(!lock.tryLock()) continue;
             QTimer::singleShot(0,this,[this,recent]{
-                if(QMessageBox::question(this,"Autoguardado disponible",
-                   "¿Abrir una copia del montaje del "+recent.lastModified().toString("dd/MM/yyyy HH:mm:ss")+"?\nTambién puedes recuperarla desde Archivo.",
+                if(QMessageBox::question(this,Ui::text("Autoguardado disponible"),
+                   Ui::text("¿Abrir una copia del montaje del ")+recent.lastModified().toString("dd/MM/yyyy HH:mm:ss")+Ui::text("?\nTambién puedes recuperarla desde Archivo."),
                    QMessageBox::Yes|QMessageBox::No)==QMessageBox::Yes) loadProject(recent.absoluteFilePath(),true);
             });
             break;
@@ -328,7 +357,7 @@ void MainWindow::stop(bool rewind){
 }
 
 void MainWindow::refresh(){
-    setWindowTitle((d.filePath.isEmpty()?"Sin título":QFileInfo(d.filePath).fileName())+
+    setWindowTitle((d.filePath.isEmpty()?Ui::text("Sin título"):QFileInfo(d.filePath).fileName())+
                    (d.modified?" *":"")+"  —  Nevada "+QCoreApplication::applicationVersion());
     proxies.sync(d.data,useProxies->isChecked());
     proxies.progress();
@@ -344,7 +373,7 @@ void MainWindow::refresh(){
         pool->clearMedia();
         for(auto& m:d.data.media) pool->addMedia(m,MediaProbe::thumbnail(m,128,72));
     }
-    statusBar()->showMessage(QString("%1 medios     •     %2 pistas     •     Duración   %3     |     Rueda para zoom   ·   Mayús + rueda para desplazarte")
+    statusBar()->showMessage(QString(Ui::text("%1 medios     •     %2 pistas     •     Duración   %3     |     Rueda para zoom   ·   Mayús + rueda para desplazarte"))
         .arg(d.data.media.size()).arg(d.data.tracks.size()).arg(formatTimecode(d.data.duration(),d.data.fps)));
 }
 
@@ -355,7 +384,7 @@ void MainWindow::importMedia(QStringList files,Time at,int track){
         MediaInfo m;
         QString error;
         if(!MediaProbe::probe(QFileInfo(path).absoluteFilePath(),m,&error)){
-            QMessageBox::warning(this,"Importar",path+"\n"+error);
+            QMessageBox::warning(this,Ui::text("Importar"),path+"\n"+error);
             continue;
         }
         d.checkpoint("Import");
@@ -372,13 +401,13 @@ void MainWindow::importMedia(QStringList files,Time at,int track){
 
 bool MainWindow::save(bool choose){
     QString path=d.filePath;
-    if(choose||path.isEmpty()) path=QFileDialog::getSaveFileName(this,"Guardar proyecto",QDir::currentPath(),"Nevada (*.nevada)");
+    if(choose||path.isEmpty()) path=QFileDialog::getSaveFileName(this,Ui::text("Guardar proyecto"),QDir::currentPath(),"Nevada (*.nevada)");
     if(path.isEmpty()) return false;
     if(!path.endsWith(".nevada",Qt::CaseInsensitive)) path+=".nevada";
     QSaveFile out(path);
     auto data=QJsonDocument(d.data.toJson()).toJson();
     if(!out.open(QIODevice::WriteOnly)||out.write(data)!=data.size()||!out.commit()){
-        QMessageBox::warning(this,"Guardar",out.errorString());
+        QMessageBox::warning(this,Ui::text("Guardar"),out.errorString());
         return false;
     }
     clearBackup();
@@ -391,7 +420,7 @@ bool MainWindow::save(bool choose){
 bool MainWindow::confirmClose(){
     stop();
     if(!d.modified) return true;
-    auto answer=QMessageBox::question(this,"Nevada","¿Guardar los cambios del proyecto?",
+    auto answer=QMessageBox::question(this,"Nevada",Ui::text("¿Guardar los cambios del proyecto?"),
         QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Save);
     return answer==QMessageBox::Discard || (answer==QMessageBox::Save && save());
 }
@@ -402,7 +431,7 @@ void MainWindow::closeEvent(QCloseEvent* e){
 
 void MainWindow::open(){
     if(!confirmClose()) return;
-    QString path=QFileDialog::getOpenFileName(this,"Abrir proyecto",QDir::currentPath(),"Nevada (*.nevada)");
+    QString path=QFileDialog::getOpenFileName(this,Ui::text("Abrir proyecto"),QDir::currentPath(),"Nevada (*.nevada)");
     if(path.isEmpty()) return;
     loadProject(path);
 }
@@ -411,7 +440,7 @@ void MainWindow::updatePreview(){
     auto snapshot=std::make_shared<ProjectData>(d.data);
     bool lightweight=quality->currentIndex()<=2;
     if(useProxies->isChecked() && lightweight) proxies.apply(*snapshot);
-    if(!lightweight && !proxies.status().isEmpty()) proxyStatus->setText("Vista previa con originales");
+    if(!lightweight && !proxies.status().isEmpty()) proxyStatus->setText(Ui::text("Vista previa con originales"));
     else proxies.progress();
     player.setProject(snapshot);
     if(!player.isPlaying()) player.requestFrame(d.cursor);
@@ -425,11 +454,11 @@ void MainWindow::autosave(){
     auto bytes=QJsonDocument(obj).toJson(QJsonDocument::Compact);
     QSaveFile out(recoveryFile);
     if(!out.open(QIODevice::WriteOnly) || out.write(bytes)!=bytes.size() || !out.commit()){
-        statusBar()->showMessage("Error de autoguardado: "+out.errorString(),10000);
+        statusBar()->showMessage(Ui::text("Error de autoguardado: ")+out.errorString(),10000);
         return;
     }
     pendingBackup=false;
-    statusBar()->showMessage("Copia de recuperación guardada a las "+QTime::currentTime().toString("HH:mm:ss"),3500);
+    statusBar()->showMessage(Ui::text("Copia de recuperación guardada a las ")+QTime::currentTime().toString("HH:mm:ss"),3500);
 }
 
 void MainWindow::clearBackup(){
@@ -440,12 +469,12 @@ void MainWindow::clearBackup(){
 void MainWindow::loadProject(QString path,bool recovery){
     path=QFileInfo(path).absoluteFilePath();
     QFile file(path);
-    if(!file.open(QIODevice::ReadOnly)){QMessageBox::warning(this,"Abrir",path+"\n"+file.errorString());return;}
+    if(!file.open(QIODevice::ReadOnly)){QMessageBox::warning(this,Ui::text("Abrir"),path+"\n"+file.errorString());return;}
     auto obj=QJsonDocument::fromJson(file.readAll()).object();
     auto data=ProjectData::fromJson(obj);
     if(obj["format"]!="nevada-project"||obj["version"].toInt()!=1||data.fps.value()<1||
        data.fps.value()>240||data.width<16||data.height<16||data.sampleRate!=48000){
-        QMessageBox::warning(this,"Abrir","Formato de proyecto no válido.");
+        QMessageBox::warning(this,Ui::text("Abrir"),Ui::text("Formato de proyecto no válido."));
         return;
     }
     const QString sourceProject=recovery?obj["recoverySource"].toString():path;
@@ -462,10 +491,10 @@ void MainWindow::loadProject(QString path,bool recovery){
             QString error;
             probed=MediaInfo{};
             if(QFileInfo(candidate).isFile() && MediaProbe::probe(candidate,probed,&error)) break;
-            if(error.isEmpty()) error="Archivo no encontrado";
+            if(error.isEmpty()) error=Ui::text("Archivo no encontrado");
             candidate=QFileDialog::getOpenFileName(this,
-                "Localizar "+QFileInfo(original).fileName()+" · "+error,
-                projectDir.absolutePath(),"Todos los archivos (*)");
+                Ui::text("Localizar ")+QFileInfo(original).fileName()+" · "+error,
+                projectDir.absolutePath(),Ui::text("Todos los archivos (*)"));
             if(candidate.isEmpty()) return;
             relinked=true;
         }
@@ -499,6 +528,9 @@ void MainWindow::loadProject(QString path,bool recovery){
 // Run only with --ui-test in the isolated test directory.
 bool MainWindow::verifySession(){
     if(!QCoreApplication::arguments().contains("--ui-test") || d.data.media.empty()) return false;
+    const bool english=QCoreApplication::arguments().value(4)=="en";
+    if((Ui::activeLanguage()==Ui::Language::English)!=english ||
+       menuBar()->actions().front()->text()!=(english?"&File":"&Archivo")) return false;
     auto snapshot=d.data;
     proxies.apply(snapshot);
     if(snapshot.media.front().proxyPath.isEmpty() || !d.data.media.front().proxyPath.isEmpty()) return false;
@@ -527,7 +559,8 @@ bool MainWindow::verifySession(){
         auto format=dialog->findChild<QComboBox*>("renderPreset");
         if(format){
             auto& preset=outputPresets()[format->currentIndex()];
-            verified=preset.width==1080 && preset.height==1920 && preset.fps==60;
+            verified=preset.width==1080 && preset.height==1920 && preset.fps==60 &&
+                dialog->windowTitle()==(english?"Export Video or Cover":"Exportar vídeo o portada");
             dialog->grab().save("shorts.png");
             auto fit=dialog->findChild<QComboBox*>("renderFit");
             fit->setCurrentIndex(0);
@@ -540,17 +573,24 @@ bool MainWindow::verifySession(){
     });
     render();
     d.undoEdit();
-    return verified && before==d.data.toJson();
+    if(!verified || before!=d.data.toJson()) return false;
+    auto menu=findChild<QMenu*>("languageMenu");
+    if(!menu || menu->actions().size()!=2) return false;
+    QTimer::singleShot(0,this,[]{
+        if(auto dialog=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) dialog->accept();
+    });
+    menu->actions()[english?0:1]->trigger();
+    return Ui::preferredLanguage()!=Ui::activeLanguage();
 }
 
 void MainWindow::render(){
     stop(false);
     if(!d.data.duration()){
-        QMessageBox::information(this,"Renderizar","Añade un clip a la línea de tiempo.");
+        QMessageBox::information(this,Ui::text("Renderizar"),Ui::text("Añade un clip a la línea de tiempo."));
         return;
     }
     QDialog dialog(this);
-    dialog.setWindowTitle("Exportar vídeo o portada");
+    dialog.setWindowTitle(Ui::text("Exportar vídeo o portada"));
     QFormLayout form(&dialog);
     QComboBox format,encoder,fit;
     format.setObjectName("renderPreset");
@@ -561,21 +601,27 @@ void MainWindow::render(){
     };
     for(const auto& p:presets){
         if(preferred<0 && matches(p)) preferred=format.count();
-        format.addItem(QString("%1   %2 × %3   %4").arg(p.name).arg(p.width).arg(p.height)
+        format.addItem(QString("%1   %2 × %3   %4").arg(Ui::text(p.name)).arg(p.width).arg(p.height)
             .arg(p.still()?QString("PNG"):QString("%1 fps · MP4").arg(p.fps)));
     }
     format.setCurrentIndex(std::max(0,preferred));
     fit.setObjectName("renderFit");
-    fit.addItems({"Ajustar · imagen completa","Rellenar · recortar bordes"});
+    fit.addItems({Ui::text("Ajustar · imagen completa"),Ui::text("Rellenar · recortar bordes")});
     QApplication::setOverrideCursor(Qt::WaitCursor);
     for(auto option:Renderer::availableEncoders()) encoder.addItem(option.label,option.name);
     QApplication::restoreOverrideCursor();
     if(!encoder.count()) format.setCurrentIndex(int(presets.size())-1);
+    QComboBox speed;
+    speed.addItems({Ui::text("Calidad habitual"),Ui::text("Rápido")});
+    speed.setToolTip(Ui::text("Rápido reduce el trabajo del codificador. A igual tasa de bits puede perder detalle."));
+    QCheckBox fastStart(Ui::text("Preparar MP4 para reproducir antes de terminar la descarga"));
+    fastStart.setChecked(true);
+    fastStart.setToolTip(Ui::text("Coloca el índice al principio del MP4. Desmárcalo para evitar la pasada final por el archivo."));
     QSpinBox bitrate;
     bitrate.setRange(1,500);
     bitrate.setValue(80);
     bitrate.setSuffix(" Mb/s");
-    QCheckBox region("Solo la selección de tiempo"),audio("Audio AAC estéreo"),hardware("Decodificación por hardware");
+    QCheckBox region(Ui::text("Solo la selección de tiempo")),audio(Ui::text("Audio AAC estéreo")),hardware(Ui::text("Decodificación por hardware"));
     region.setEnabled(d.hasLoop());
     audio.setChecked(true);
     hardware.setChecked(true);
@@ -587,15 +633,17 @@ void MainWindow::render(){
     caption.setAlignment(Qt::AlignCenter);
     form.addRow(&sample);
     form.addRow(&caption);
-    form.addRow("Formato",&format);
-    form.addRow("Encuadre",&fit);
-    form.addRow("Codificador",&encoder);
-    form.addRow("Tasa de vídeo",&bitrate);
+    form.addRow(Ui::text("Formato"),&format);
+    form.addRow(Ui::text("Encuadre"),&fit);
+    form.addRow(Ui::text("Codificador"),&encoder);
+    form.addRow(Ui::text("Tasa de vídeo"),&bitrate);
+    form.addRow(Ui::text("Perfil"),&speed);
+    form.addRow(&fastStart);
     form.addRow(&audio);
     form.addRow(&hardware);
     form.addRow(&region);
     QDialogButtonBox buttons(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
-    buttons.button(QDialogButtonBox::Save)->setText("Elegir destino…");
+    buttons.button(QDialogButtonBox::Save)->setText(Ui::text("Elegir destino…"));
     form.addRow(&buttons);
     const Time current=std::clamp<Time>(d.cursor,0,std::max<Time>(0,d.data.duration()-d.frameTime()));
     auto snapshot=std::make_shared<ProjectData>(d.data);
@@ -605,8 +653,8 @@ void MainWindow::render(){
         auto size=QSize(p.width,p.height).scaled(384,224,Qt::KeepAspectRatio);
         Compositor previewFrame(true);
         sample.setPixmap(QPixmap::fromImage(previewFrame.compose(*snapshot,current,size.width()&~1,size.height()&~1)));
-        caption.setText(!p.still() && !encoder.count()?"No se detectó un codificador de vídeo.":
-            (p.still()?"Portada del fotograma ":"Encuadre en ")+formatTimecode(current,d.data.fps));
+        caption.setText(!p.still() && !encoder.count()?Ui::text("No se detectó un codificador de vídeo."):
+            (p.still()?Ui::text("Portada del fotograma "):Ui::text("Encuadre en "))+formatTimecode(current,d.data.fps));
     };
     const OutputPreset* previous=nullptr;
     auto updateFormat=[&]{
@@ -617,6 +665,8 @@ void MainWindow::render(){
         if(!p.still()) bitrate.setValue(p.bitrate);
         encoder.setEnabled(!p.still());
         bitrate.setEnabled(!p.still());
+        speed.setEnabled(!p.still());
+        fastStart.setEnabled(!p.still());
         audio.setEnabled(!p.still());
         hardware.setEnabled(!p.still());
         region.setEnabled(!p.still() && d.hasLoop());
@@ -631,15 +681,15 @@ void MainWindow::render(){
     if(!dialog.exec()) return;
     const auto& preset=presets[format.currentIndex()];
     QString suffix=preset.still()?".png":".mp4";
-    QString dest=QFileDialog::getSaveFileName(this,"Exportar",QDir::current().filePath("Nevada"+suffix),
-        preset.still()?"Portada (*.png)":"Vídeo (*.mp4)");
+    QString dest=QFileDialog::getSaveFileName(this,Ui::text("Exportar"),QDir::current().filePath("Nevada"+suffix),
+        preset.still()?Ui::text("Portada (*.png)"):Ui::text("Vídeo (*.mp4)"));
     if(dest.isEmpty()) return;
     if(!dest.endsWith(suffix,Qt::CaseInsensitive)){
-        QMessageBox::warning(this,"Exportar","El destino debe terminar en "+suffix);
+        QMessageBox::warning(this,Ui::text("Exportar"),Ui::text("El destino debe terminar en ")+suffix);
         return;
     }
     for(auto& m:d.data.media) if(QFileInfo(dest)==QFileInfo(m.path)){
-        QMessageBox::warning(this,"Renderizar","Elige un destino distinto del material original.");
+        QMessageBox::warning(this,Ui::text("Renderizar"),Ui::text("Elige un destino distinto del material original."));
         return;
     }
     snapshot->fillFrame=fit.currentIndex()!=0;
@@ -650,12 +700,12 @@ void MainWindow::render(){
         QSaveFile file(dest);
         bool ok=file.open(QIODevice::WriteOnly) && image.save(&file,"PNG") && file.commit();
         QApplication::restoreOverrideCursor();
-        if(ok) QMessageBox::information(this,"Portada guardada",dest);
-        else QMessageBox::warning(this,"No se pudo guardar la portada",file.errorString());
+        if(ok) QMessageBox::information(this,Ui::text("Portada guardada"),dest);
+        else QMessageBox::warning(this,Ui::text("No se pudo guardar la portada"),file.errorString());
         return;
     }
     QTemporaryDir temp(QFileInfo(dest).absolutePath()+"/.nevada-XXXXXX");
-    if(!temp.isValid()){QMessageBox::warning(this,"Renderizar",temp.errorString());return;}
+    if(!temp.isValid()){QMessageBox::warning(this,Ui::text("Renderizar"),temp.errorString());return;}
 
     RenderSettings settings;
     settings.path=temp.filePath("render.mp4");
@@ -664,39 +714,100 @@ void MainWindow::render(){
     settings.bitrateMbps=bitrate.value();
     settings.audio=audio.isChecked();
     settings.hwDecode=hardware.isChecked();
+    settings.fastEncode=speed.currentIndex()==1;
+    settings.fastStart=fastStart.isChecked();
     settings.start=region.isChecked()?d.loopStart:0;
     settings.end=region.isChecked()?d.loopEnd:d.data.duration();
     Renderer job(snapshot,settings);
-    QProgressDialog progress("Preparando vídeo…","Cancelar",0,100,this);
+    QDialog progress(this);
+    progress.setWindowTitle(Ui::text("Renderizando vídeo"));
     progress.setWindowModality(Qt::ApplicationModal);
-    progress.setAutoClose(false);
-    progress.setAutoReset(false);
-    progress.setMinimumWidth(380);
+    progress.setMinimumWidth(500);
+    QVBoxLayout layout(&progress);
+    QLabel phase(Ui::text("Preparando vídeo…")), position, composition, times;
+    QLabel usageLabel(Ui::text("Midiendo CPU y GPU de Nevada…"));
+    QProgressBar bar;
+    bar.setRange(0,100);
+    bar.setValue(0);
+    QDialogButtonBox controls(QDialogButtonBox::Cancel);
+    layout.addWidget(&phase);
+    layout.addWidget(&bar);
+    layout.addWidget(&position);
+    layout.addWidget(&composition);
+    layout.addWidget(&times);
+    layout.addWidget(&usageLabel);
+    layout.addWidget(&controls);
     QEventLoop loop;
-    bool ok=false;
+    QElapsedTimer elapsed;
+    RenderUsage usage;
+    QTimer telemetry;
+    bool ok=false, canceled=false, finishing=false;
     QString error;
-    connect(&progress,&QProgressDialog::canceled,&loop,[&]{job.cancel();loop.quit();});
-    connect(&job,&Renderer::progress,&progress,[&](int n,int total,double fps){
-        progress.setLabelText(QString("%1    ·    %2 / %3    ·    Procesando %4 fotogramas/s").arg(settings.encoder).arg(n).arg(total).arg(fps,0,'f',1));
-        progress.setValue(int(100.0*n/total));
+    int processed=0, totalFrames=0;
+    double rate=0;
+    auto duration=[](qint64 seconds){
+        return QString("%1:%2:%3").arg(seconds/3600,2,10,QChar('0'))
+            .arg(seconds/60%60,2,10,QChar('0')).arg(seconds%60,2,10,QChar('0'));
+    };
+    auto updateTimes=[&]{
+        const qint64 seconds=elapsed.elapsed()/1000;
+        QString remaining=Ui::text("calculando…");
+        if(finishing) remaining=Ui::text("finalizando MP4…");
+        else if(seconds>=2 && rate>0 && processed<totalFrames)
+            remaining="≈ "+duration(qint64(std::ceil((totalFrames-processed)/rate)));
+        times.setText(Ui::text("Transcurrido ")+duration(seconds)+Ui::text("   ·   Restante ")+remaining);
+    };
+    connect(&controls,&QDialogButtonBox::rejected,&progress,&QDialog::reject);
+    connect(&progress,&QDialog::rejected,&loop,[&]{canceled=true;job.cancel();});
+    connect(&telemetry,&QTimer::timeout,&progress,[&]{
+        updateTimes();
+        usageLabel.setText(usage.sample());
+    });
+    connect(&job,&Renderer::progress,&progress,[&](int n,int total,double fps,qint64 timelineTime,
+                                                   int layers,bool cpuComposition){
+        processed=n;
+        totalFrames=total;
+        rate=fps;
+        phase.setText(QString(Ui::text("%1   ·   %2 / %3   ·   %4 fotogramas/s"))
+            .arg(settings.encoder).arg(n).arg(total).arg(fps,0,'f',1));
+        position.setText(Ui::text("Línea de tiempo   ")+formatTimecode(timelineTime,d.data.fps)+Ui::text("   ·   Marcador naranja"));
+        if(layers>1) composition.setText(QString(Ui::text("Solape   ·   %1 capas visibles")).arg(layers));
+        else if(layers==1) composition.setText(Ui::text("1 capa de vídeo visible"));
+        else composition.setText(Ui::text("Sin vídeo visible"));
+        if(cpuComposition) composition.setText(composition.text()+Ui::text("   ·   Composición en CPU"));
+        timeline->setRenderPosition(timelineTime);
+        bar.setValue(std::min(99,int(100.0*n/total)));
+        updateTimes();
+    });
+    connect(&job,&Renderer::finalizing,&progress,[&]{
+        finishing=true;
+        phase.setText(Ui::text("Escribiendo los últimos datos del MP4…"));
+        position.clear();
+        composition.clear();
+        timeline->setRenderPosition(std::nullopt);
+        updateTimes();
     });
     connect(&job,&Renderer::done,&loop,[&](bool success,QString message){
         ok=success;
         error=message;
         loop.quit();
     });
+    elapsed.start();
+    updateTimes();
+    telemetry.start(1000);
     progress.show();
     job.start();
     loop.exec();
     job.wait();
+    timeline->setRenderPosition(std::nullopt);
     progress.hide();
-    if(progress.wasCanceled()) return;
-    if(!ok){QMessageBox::warning(this,"Renderizar",error);return;}
+    if(canceled) return;
+    if(!ok){QMessageBox::warning(this,Ui::text("Renderizar"),error);return;}
     if(!MoveFileExW(reinterpret_cast<LPCWSTR>(settings.path.utf16()),reinterpret_cast<LPCWSTR>(dest.utf16()),
                     MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
         temp.setAutoRemove(false);
-        QMessageBox::warning(this,"No se pudo mover el vídeo","Vídeo guardado en "+settings.path);
+        QMessageBox::warning(this,Ui::text("No se pudo mover el vídeo"),Ui::text("Vídeo guardado en ")+settings.path);
         return;
     }
-    QMessageBox::information(this,"Renderizado terminado",dest);
+    QMessageBox::information(this,Ui::text("Renderizado terminado"),dest);
 }

@@ -1,6 +1,7 @@
 ﻿#include "media/VideoDecoder.h"
 #include <algorithm>
 #include "media/Blend.h"
+#include <QElapsedTimer>
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -293,8 +294,11 @@ AVFrame* VideoDecoder::quarterNV12(AVFrame* src) {
     return m_quarter;
 }
 
-QImage VideoDecoder::frameAt(Time t, int w, int h) {
+QImage VideoDecoder::frameAt(Time t, int w, int h, qint64* decodeNs) {
+    QElapsedTimer timer;
+    if (decodeNs) timer.start();
     AVFrame* f = decodedFrameAt(t);
+    if (decodeNs) *decodeNs += timer.nsecsElapsed();
     if (!f || w <= 0 || h <= 0) return QImage();
     if (f->format==AV_PIX_FMT_NV12 && f->width==3840 && f->height==2160 && w<=960 && h<=540)
         f=quarterNV12(f);

@@ -1,1 +1,6 @@
 1 ICON "nevada.ico"
+
+STRINGTABLE
+BEGIN
+    101 "Nevada"
+END

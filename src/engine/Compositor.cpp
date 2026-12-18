@@ -1,7 +1,9 @@
 ﻿#include "engine/Compositor.h"
 #include <QPainter>
+#include <QElapsedTimer>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
+#include <optional>
 #include "media/Blend.h"
 
 extern "C" {
@@ -72,10 +74,15 @@ std::vector<Compositor::Layer> Compositor::layersAt(const ProjectData& p, Time t
             [t](const Event& e) { return e.start <= t && t < e.end(); });
         if (top == tr.events.rend()) continue;
         auto addLayer = [&](const Event& e, double weight) {
-            const MediaInfo* m = p.findMedia(e.mediaId);
-            if (!m || !m->hasVideo || m->width <= 0) return false;
             double alpha = std::clamp(e.gain * tr.level * eventFade(e,t) * weight, 0.0, 1.0);
             if (alpha <= 0.001) return false;
+            if(e.title){
+                if(!e.title->text.trimmed().isEmpty())
+                    layers.push_back({&e,nullptr,alpha,{},QRect(0,0,w,h)});
+                return false;
+            }
+            const MediaInfo* m = p.findMedia(e.mediaId);
+            if (!m || !m->hasVideo || m->width <= 0) return false;
             QRect rect = fitRect(m->width, m->height, w, h, p.fillFrame);
             auto framing=e.pan.empty()?Framing{}:e.framingAt(snapToFrame(e.offset+t-e.start,p.fps));
             QRectF canvas(0,0,w,h);
@@ -85,8 +92,16 @@ std::vector<Compositor::Layer> Compositor::layersAt(const ProjectData& p, Time t
             layers.push_back({&e, m, alpha, framing, rect});
             return alpha >= 0.999 && visible.contains(canvas);
         };
+        // Text is a transparent overlay even when dropped onto a footage track.
+        while(top!=tr.events.rend() && top->title){
+            addLayer(*top,1.);
+            top=std::find_if(std::next(top),tr.events.rend(),[t](const Event& e){
+                return e.start<=t && t<e.end();
+            });
+        }
+        if(top==tr.events.rend()) continue;
         auto prev = std::next(top);
-        Time fade = p.autoCrossfade && prev != tr.events.rend() ? overlapDuration(*prev,*top) : 0;
+        Time fade = p.autoCrossfade && prev != tr.events.rend() && !prev->title ? overlapDuration(*prev,*top) : 0;
         if (fade && t < prev->end()) {
             // Source-over already attenuates the lower layer by (1 - alpha).
             if (addLayer(*top, double(t - top->start) / fade) || addLayer(*prev, 1.0)) break;
@@ -104,7 +119,7 @@ void Compositor::preload(const ProjectData& p, Time t) {
         if (track.type!=TrackType::Video || track.mute) continue;
         for (const auto& e:track.events) {
             if (e.start>t+kSecond) break;
-            if (e.start>t && !m_pool.count(e.mediaId) && (!next || e.start<next->start)) next=&e;
+            if (!e.title && e.start>t && !m_pool.count(e.mediaId) && (!next || e.start<next->start)) next=&e;
         }
     }
     if (!next || next->mediaId==m_preloadId) return;
@@ -207,7 +222,7 @@ void blendPlane(AVFrame* dst, int plane, AVFrame* a, AVFrame* b, double wa, doub
 bool Compositor::composeNV12(const std::vector<Layer>& layers, Time t, AVFrame* dst) {
     if (!m_hw || dst->format!=AV_PIX_FMT_NV12 || layers.empty() || layers.size()>2) return false;
     for (const auto& layer:layers) {
-        if (!(layer.framing==Framing{}) || layer.media->isImage || layer.media->width!=dst->width || layer.media->height!=dst->height ||
+        if (!layer.media || !(layer.framing==Framing{}) || layer.media->isImage || layer.media->width!=dst->width || layer.media->height!=dst->height ||
             layer.rect!=QRect(0,0,dst->width,dst->height)) return false;
     }
     ++m_stamp;
@@ -247,15 +262,22 @@ AVFrame* Compositor::decodedFrame(const Layer& l, Time t) {
 }
 
 QImage Compositor::compose(const ProjectData& p, Time t, int w, int h) {
-    ++m_stamp;
     setSmoothGaps(p.smoothGaps);
     QImage out(w, h, QImage::Format_ARGB32_Premultiplied);
+    composeInto(layersAt(p, t, w, h), t, out);
+    return out;
+}
+
+void Compositor::composeInto(const std::vector<Layer>& layers, Time t, QImage& out,
+                             CompositionTiming* timing, QThreadPool* renderPool) {
+    ++m_stamp;
+    const int w = out.width(), h = out.height();
     out.fill(Qt::black);
-    auto layers = layersAt(p, t, w, h);
-    if (layers.empty()) return out;
+    if (layers.empty()) return;
     // Resolve both decoders on the owner thread. Each works on its own
     // codec, scaling context and output image until the join below.
-    if (layers.size()==2 && layers[0].framing==Framing{} && layers[1].framing==Framing{} &&
+    if (layers.size()==2 && layers[0].media && layers[1].media &&
+        layers[0].framing==Framing{} && layers[1].framing==Framing{} &&
         !layers[0].media->isImage && !layers[1].media->isImage &&
         layers[0].opacity>=0.999 && layers[0].rect==out.rect() && layers[1].rect==out.rect()) {
         auto source=[t](const Layer& l){return l.event->offset + t - l.event->start;};
@@ -263,7 +285,8 @@ QImage Compositor::compose(const ProjectData& p, Time t, int w, int h) {
         auto a=acquire(*layers[0].media,ta);
         auto b=acquire(*layers[1].media,tb);
         if (a && b) {
-            auto pending=QtConcurrent::run([=]{return a->frameAt(ta,w,h);});
+            auto decodeBackground=[=]{return a->frameAt(ta,w,h);};
+            auto pending=renderPool?QtConcurrent::run(renderPool,decodeBackground):QtConcurrent::run(decodeBackground);
             auto foreground=b->frameAt(tb,w,h);
             auto background=pending.result();
             pending=QFuture<QImage>();
@@ -272,40 +295,88 @@ QImage Compositor::compose(const ProjectData& p, Time t, int w, int h) {
             blend.setOpacity(layers[1].opacity);
             blend.drawImage(0,0,foreground);
             blend.end();
-            return out;
+            return;
         }
     }
-    QPainter painter(&out);
-    for (const auto& l : layers) {
-        QImage img;
-        const bool transformed=!(l.framing==Framing{}) || !out.rect().contains(l.rect);
-        // Never allocate a zoom-sized bitmap. Scale the decoded pixels into the visible canvas.
-        int iw=l.rect.width(), ih=l.rect.height();
-        if (l.media->isImage) {
-            if(transformed){ iw=l.media->width; ih=l.media->height; }
-            img = imageFor(*l.media, iw, ih);
-        } else {
-            Time src = l.event->offset + (t - l.event->start);
-            VideoDecoder* d = acquire(*l.media, src);
-            if (d) {
-                if(transformed){
-                    iw=d->width();
-                    ih=d->height();
-                    // Use a stable decoder size while scrubbing at low preview resolutions.
-                    if(w<=960 && h<=540 && iw>l.rect.width() && ih>l.rect.height()){
-                        iw=l.rect.width();
-                        ih=l.rect.height();
-                    }
-                }
-                img = d->frameAt(src, iw, ih);
+    struct SourceFrame {
+        QImage image;
+        QPoint origin;
+        qint64 decodeNs=0, scaleNs=0;
+    };
+    auto prepare=[&](const Layer& layer, VideoDecoder* decoder, bool transformed) {
+        QElapsedTimer stage;
+        if(timing) stage.start();
+        SourceFrame result;
+        if(layer.event->title){
+            const auto& style=*layer.event->title;
+            const QSize size(w,h);
+            auto cached=m_titleCache.find(layer.event->id);
+            if(cached==m_titleCache.end() || !(cached->second.style==style) || cached->second.canvas!=size){
+                if(cached==m_titleCache.end() && m_titleCache.size()>=4) m_titleCache.erase(m_titleCache.begin());
+                cached=m_titleCache.insert_or_assign(layer.event->id,CachedTitle{style,size,makeTitleGraphic(style,size)}).first;
             }
+            result.image=cached->second.graphic.image;
+            result.origin=cached->second.graphic.origin;
+        } else if (layer.media->isImage) {
+            const int iw=transformed?layer.media->width:layer.rect.width();
+            const int ih=transformed?layer.media->height:layer.rect.height();
+            result.image=imageFor(*layer.media,iw,ih);
+        } else if (decoder) {
+            int iw=layer.rect.width(), ih=layer.rect.height();
+            if (transformed && (w>960 || h>540 || decoder->width()<=iw || decoder->height()<=ih)) {
+                iw=decoder->width();
+                ih=decoder->height();
+            }
+            const Time source=layer.event->offset+t-layer.event->start;
+            result.image=decoder->frameAt(source,iw,ih,timing?&result.decodeNs:nullptr);
         }
-        if (img.isNull()) continue;
-        painter.setOpacity(l.opacity);
-        if(transformed) drawFramed(painter,img,out.size(),l.rect,l.framing);
-        else painter.drawImage(l.rect.topLeft(), img);
+        if(timing) result.scaleNs=stage.nsecsElapsed()-result.decodeNs;
+        return result;
+    };
+    QPainter painter(&out);
+    if(timing) ++timing->frames;
+    auto paint=[&](const Layer& layer, const SourceFrame& source, bool transformed){
+        if(timing){
+            timing->decodeNs+=source.decodeNs;
+            timing->scaleNs+=source.scaleNs;
+        }
+        if(source.image.isNull()) return;
+        QElapsedTimer stage;
+        if(timing) stage.start();
+        painter.setOpacity(layer.opacity);
+        if(layer.event->title) painter.drawImage(source.origin,source.image);
+        else if(transformed) drawFramed(painter,source.image,out.size(),layer.rect,layer.framing);
+        else painter.drawImage(layer.rect.topLeft(),source.image);
+        if(timing) timing->paintNs+=stage.nsecsElapsed();
+    };
+    const auto canvas=out.rect();
+    struct LayerWork {
+        bool transformed=false;
+        SourceFrame source;
+        std::optional<QFuture<SourceFrame>> pending;
+    };
+    // At most two workers plus the render thread prepare separate layers.
+    // Acquire decoders and paint in timeline order on the owner thread.
+    for(size_t begin=0;begin<layers.size();){
+        const auto count=std::min(layers.size()-begin,renderPool?size_t(3):size_t(1));
+        LayerWork batch[3];
+        for(size_t i=0;i<count;++i){
+            const auto& layer=layers[begin+i];
+            auto& work=batch[i];
+            work.transformed=!(layer.framing==Framing{}) || !canvas.contains(layer.rect);
+            VideoDecoder* decoder=nullptr;
+            if(layer.media && !layer.media->isImage) decoder=acquire(*layer.media,layer.event->offset+t-layer.event->start);
+            if(i+1<count && decoder){
+                work.pending=QtConcurrent::run(renderPool,prepare,layer,decoder,work.transformed);
+            }else work.source=prepare(layer,decoder,work.transformed);
+        }
+        for(size_t i=0;i<count;++i){
+            auto& work=batch[i];
+            if(work.pending) work.source=work.pending->result();
+            paint(layers[begin+i],work.source,work.transformed);
+        }
+        begin+=count;
     }
-    return out;
 }
 
 void Compositor::clearCache() {
@@ -314,5 +385,6 @@ void Compositor::clearCache() {
     m_pool.clear();
     m_imageCache.clear();
     m_scaledCache.clear();
+    m_titleCache.clear();
     m_lastDecoder = nullptr;
 }

@@ -2,17 +2,25 @@
 
 <img src="assets/logo.svg" alt="Nevada Video Editor" width="440">
 
-**Version 0.7.0 · Windows x64 · Early development**
+**Version 0.8.1 · Windows x64 · Early development**
 
 Nevada is a lightweight desktop video editor for cutting and mixing footage on a multitrack timeline. Its editing workflow and keyboard shortcuts are inspired by VEGAS Pro 19. You can trim linked video and audio, blend two shots by overlapping them, and export an MP4 at up to **3840 × 2160 at 60 fps**.
 
-Nevada uses C++17, Qt Widgets and FFmpeg. It scales down the preview to reduce processing work and renders from the original media. The current interface is in Spanish.
+Nevada uses C++17, Qt Widgets and FFmpeg. It scales down the preview to reduce processing work and renders from the original media. The interface is available in Spanish and English. Choose **Opciones → Idioma / Language** or **Options → Language / Idioma**, then reopen Nevada. The preference is stored in `data/settings.ini` beside the executable. Native file dialogs follow the Windows language.
 
 Project artwork is available as a [transparent horizontal logo](assets/logo.png), a [vector symbol](assets/icon.svg) and a [promotional banner](assets/banner.png).
 
 ![Nevada 0.4.1 showing a continuous strip of video thumbnails, linked audio and track handles](docs/nevada-0.4.1.png)
 
-## What's new in 0.7.0
+## Changes in 0.8.0
+
+Add a text clip from **Editar → Añadir texto…** at the playhead or right-click a video track to place it at the clicked time. The clip starts at five seconds. If the chosen track already has a clip in that range, Nevada adds a **Textos** track above it.
+
+- Enter one or more lines and choose the font, size, weight, text color, outline and shadow. Drag across the editor preview to position the text, or set X and Y as percentages of the frame.
+- Right-click the title and choose **Editar texto…** to make changes. Move, split, trim or fade it with the regular timeline controls.
+- Titles are saved inside the project and exported with the video or cover image. Fonts come from the computer that opens the project. Text stays in a fixed position during each clip, with fades available at the clip edges.
+
+## Changes in 0.7.0
 
 Choose **9:16 · Shorts**, **1:1 · Cuadrado** or **16:9 · Horizontal** above the preview to edit in the target aspect ratio. The project saves this choice. **Ctrl + Z** undoes a format change.
 
@@ -91,7 +99,7 @@ Recovery files live in `data/recovery/` beside the executable. A normal save or 
 
 - Nevada decodes overlapping video tracks in parallel, prepares the next source ahead of playback and uses a 960 × 540 cap in Auto mode. The export still uses the original media.
 - Compatible full-frame NV12 sources can now blend directly into the hardware encoder buffer. Other formats use the general compositor.
-- Frame selection follows actual source timestamps. **Opciones → Suavizar huecos de vídeo de 50–65 fps** blends neighboring frames across short timing gaps of 30–90 ms in supported 8-bit footage. For sources averaging 50 to under 59 fps, it also blends samples that fall between exposures to reduce repeated frames. This is enabled by default, including for previously saved projects. Disable it if you see ghosting on fast motion. It cannot recover missing camera frames.
+- Frame selection follows actual source timestamps. **Opciones → Suavizar huecos de vídeo de 50–65 fps** blends neighboring frames across short timing gaps of 30–90 ms in supported 8-bit footage. For sources averaging 50 to under 59 fps, it also blends samples that fall between exposures to reduce repeated frames. Smoothing starts off in new projects and in older files without a saved preference. Projects with a saved preference keep it.
 - The export progress dialog shows processing throughput. A render running below 60 frames per second can still produce a 60 fps file.
 
 ## Changes in 0.3.0
@@ -142,6 +150,14 @@ The **M** and **S** buttons on a track header mute or solo that track. Waveforms
 
 Projects start at 1080p60. MP4 exports support optional stereo AAC audio. Drag across the ruler and select **Solo la selección de tiempo** to export just that range.
 
+The export dialog offers **Calidad habitual** and **Rápido**. The fast profile uses a faster encoder preset at the chosen dimensions, frame rate and bitrate. It can reduce detail at the same bitrate. For files played locally, turn off **Preparar MP4 para reproducir antes de terminar la descarga** to skip moving the MP4 index to the front of the file.
+
+During export, Nevada shows elapsed time, estimated time remaining, processing speed and the final MP4 writing phase. CPU usage is Nevada's share of the total CPU capacity. GPU usage is the busiest available GPU engine for the Nevada process. Encode and decode usage are shown when exposed by Windows. The remaining estimate uses recent throughput and can change as the timeline gets more or less complex.
+
+An orange marker and timeline timecode show the most recently processed frame. **Solape** appears when the compositor uses multiple visible video layers. An opaque full-frame clip can cover other clips at the same time and count as a single layer. **Composición en CPU** identifies frames that use the general image compositor, even if a hardware encoder writes the video.
+
+The general compositor prepares up to three video layers concurrently during export and paints them in track order. This can speed up projects with visible overlays and Pan/Crop. In a three-second 4K60 test with three HEVC layers and two Pan/Crop transforms, the measured baseline was 20.7 seconds. Two runs after the change took 13.3 and 19.5 seconds on an RTX 4070 using the same H.264 NVENC settings. The resulting MP4 files were byte-identical.
+
 | Encoder | Current status |
 | --- | --- |
 | NVIDIA NVENC | H.264 export tested at 4K60 on a GeForce RTX 4070 |
@@ -191,6 +207,8 @@ Get-Content .\build\benchmark.log
 ```
 
 This measures initial seeking, 960 × 540 composition, playback frames delivered to the Qt event loop with audio muted, and a 4K60 H.264 NVENC export. It does not measure physical display refresh. The export stage requires NVENC.
+
+Use `--benchmark-render "projects\example.nevada" 0 "build\sample.mp4" 15 normal` to measure the export alone and log CPU and GPU samples. The log reports wall time spent preparing frames, converting output color, encoding and writing video, and processing audio. It also breaks down general RGB composition. Those per-layer times can overlap across threads. Choose `fast` to measure the faster encoding profile or `no-faststart` to measure standard encoding without the final MP4 rearrangement. Use a fresh output filename for each run.
 
 ## Current limitations
 

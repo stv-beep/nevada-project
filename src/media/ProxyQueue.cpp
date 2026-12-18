@@ -1,4 +1,5 @@
 ﻿#include "ProxyQueue.h"
+#include "ui/Language.h"
 #include "MediaProbe.h"
 #include <QDir>
 #include <QCoreApplication>
@@ -97,6 +98,6 @@ void ProxyQueue::apply(ProjectData& snapshot) const {
 QString ProxyQueue::status() const {
     if(wanted.empty()) return {};
     if(!source.isEmpty()) return QString("Proxy %1/%2 · %3 %").arg(ready.size()+1).arg(wanted.size()).arg(percent);
-    if(ready.size()!=wanted.size()) return QString("Proxies %1/%2 · resto con originales").arg(ready.size()).arg(wanted.size());
-    return QString("Proxies listos · %1").arg(ready.size());
+    if(ready.size()!=wanted.size()) return QString(Ui::text("Proxies %1/%2 · resto con originales")).arg(ready.size()).arg(wanted.size());
+    return QString(Ui::text("Proxies listos · %1")).arg(ready.size());
 }

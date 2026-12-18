@@ -39,6 +39,8 @@ public:
     void deleteSelectedTrack();
     void moveTrack(int id,int destination);
     int addMediaToTimeline(int mediaId, Time at, int preferredTrackId);  // returns group id
+    int addTitle(Time at, int preferredTrackId, const TitleStyle& style);
+    void setTitle(int eventId, const TitleStyle& style);
     void splitAtCursor();                 // S
     void deleteSelected();                // Delete
     void trimStartToCursor();             // Alt+[

@@ -1,4 +1,5 @@
 ﻿#include "Waveforms.h"
+#include "ui/Language.h"
 #include "media/AudioDecoder.h"
 #include "engine/Compositor.h"
 #include <QPainter>
@@ -74,7 +75,7 @@ void Waveforms::paint(QPainter& painter,const QString& path,const Event& event,
     painter.setPen(QColor("#c1f7da"));
     if(data.isEmpty()){
         painter.drawText(box.adjusted(6,0,-4,0),Qt::AlignVCenter,
-                         entry->finished?"Audio no disponible":"Calculando onda…");
+                         entry->finished?Ui::text("Audio no disponible"):Ui::text("Calculando onda…"));
         return;
     }
     const int mid=box.center().y();

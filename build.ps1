@@ -2,7 +2,7 @@
 #   .\build.ps1            -> Release build
 #   .\build.ps1 -Debug     -> Debug build
 #   .\build.ps1 -Run       -> build and launch
-param([switch]$Debug, [switch]$Run, [switch]$Clean)
+param([switch]$Debug, [switch]$Run, [switch]$Clean, [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildFolder)
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -12,7 +12,7 @@ $qt   = Join-Path $deps "Qt\5.15.2\mingw81_64"
 $env:PATH = "$deps\mingw810_64\bin;$deps\cmake\bin;$deps\ninja;$qt\bin;$env:SystemRoot\System32;$env:SystemRoot"
 
 $type  = if ($Debug) { "Debug" } else { "Release" }
-$build = Join-Path $root "build\$type"
+$build = Join-Path $root "build\$(if ($BuildFolder) { $BuildFolder } else { $type })"
 if ($Clean) { $cleanArgs = @("--clean-first") } else { $cleanArgs = @() }
 
 cmake -S $root -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$type" `

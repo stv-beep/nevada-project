@@ -16,6 +16,9 @@ struct RenderSettings {
     bool audio = true;
     int audioKbps = 320;
     bool hwDecode = true;
+    bool fastEncode = false;
+    bool fastStart = true;
+    bool profileStages = false;
 };
 
 struct OutputPreset {
@@ -64,7 +67,8 @@ public:
     static QList<EncoderOption> availableEncoders();
 
 signals:
-    void progress(int frame, int total, double fps);
+    void progress(int frame, int total, double fps, qint64 timelineTime, int videoLayers, bool cpuComposition);
+    void finalizing();
     void done(bool ok, const QString& message);
 
 protected:

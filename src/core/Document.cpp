@@ -1,4 +1,5 @@
 ﻿#include "core/Document.h"
+#include "ui/Language.h"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -112,7 +113,7 @@ void Document::moveTrack(int id,int destination) {
     if(it==tracks.end()) return;
     destination=std::clamp(destination,0,int(tracks.size())-1);
     if(it==tracks.begin()+destination) return;
-    checkpoint("Mover pista");
+    checkpoint(Ui::text("Mover pista"));
     Track track=std::move(*it);
     tracks.erase(it);
     tracks.insert(tracks.begin()+destination,std::move(track));
@@ -179,6 +180,42 @@ int Document::addMediaToTimeline(int mediaId, Time at, int preferredTrackId) {
     }
     commit();
     return group;
+}
+
+int Document::addTitle(Time at, int preferredTrackId, const TitleStyle& style) {
+    Event event;
+    event.start=std::max<Time>(0,snap(at));
+    event.length=std::max(frameTime(),snap(5*kSecond));
+    event.title=style;
+    auto track=std::find_if(data.tracks.begin(),data.tracks.end(),[&](const Track& t){
+        return t.type==TrackType::Video && t.id==preferredTrackId;
+    });
+    checkpoint(Ui::text("Añadir texto"));
+    deselectAll();
+    if(track==data.tracks.end() || std::any_of(track->events.begin(),track->events.end(),[&](const Event& e){
+        return e.start<event.end() && event.start<e.end();
+    })){
+        Track titleTrack;
+        titleTrack.id=data.newId();
+        titleTrack.name=Ui::text("Textos");
+        track=data.tracks.insert(track==data.tracks.end()?data.tracks.begin():track,std::move(titleTrack));
+    }
+    event.id=data.newId();
+    event.selected=true;
+    data.activeEventId=event.id;
+    selectedTrackId=track->id;
+    track->events.push_back(event);
+    commit();
+    setCursor(event.start);
+    return event.id;
+}
+
+void Document::setTitle(int eventId, const TitleStyle& style) {
+    auto event=findEvent(eventId);
+    if(!event || !event->title || *event->title==style) return;
+    checkpoint(Ui::text("Editar texto"));
+    event->title=style;
+    commit();
 }
 
 void Document::splitAtCursor() {
@@ -303,14 +340,15 @@ std::vector<Event> Document::edgePreview(int id, Edge edge, Time target) {
         if (e.id != id && (ignoreGrouping || !source->groupId ||
             e.groupId != source->groupId || (left ? e.start : e.end()) != boundary)) continue;
         const auto* media = data.findMedia(e.mediaId);
-        if (!media) return {};
+        if (!media && !e.title) return {};
+        const bool still=e.title || media->isImage;
         Time minimum = std::min(e.length, frameTime());
         if (left) {
-            Time available = media->isImage ? e.start : std::min(e.start, e.offset);
+            Time available = still ? e.start : std::min(e.start, e.offset);
             delta = std::clamp(delta, -available, e.length - minimum);
         } else {
             delta = std::max(delta, minimum - e.length);
-            if (!media->isImage)
+            if (!still)
                 delta = std::min(delta, std::max<Time>(0, snap(media->duration) - e.offset - e.length));
         }
         result.push_back(e);
@@ -331,7 +369,7 @@ std::vector<Event> Document::edgePreview(int id, Edge edge, Time target) {
 void Document::editEdge(int id, Edge edge, Time target) {
     auto changes = edgePreview(id, edge, target);
     if (changes.empty()) return;
-    checkpoint(edge == Edge::Start || edge == Edge::End ? "Recorte" : "Fundido");
+    checkpoint(edge == Edge::Start || edge == Edge::End ? Ui::text("Recorte") : Ui::text("Fundido"));
     for (const auto& event : changes) *findEvent(event.id) = event;
     commit();
 }

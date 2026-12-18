@@ -2,10 +2,12 @@
 #include "core/Types.h"
 #include <QString>
 #include <QJsonObject>
+#include <QColor>
 #include <vector>
 #include <map>
 #include <array>
 #include <memory>
+#include <optional>
 
 enum class TrackType { Video, Audio };
 
@@ -36,6 +38,21 @@ struct Framing {
 };
 using PanKeys = std::map<Time,Framing>;
 
+struct TitleStyle {
+    QString text = "Título";
+    QString family = "Segoe UI";
+    double size = 8; // Font pixel size as a percentage of the shorter canvas side.
+    double x = 50, y = 80;
+    QColor color = Qt::white;
+    QColor outlineColor = Qt::black;
+    double outline = 5; // Stroke width as a percentage of the font size.
+    bool bold = true, italic = false, shadow = true;
+
+    QJsonObject toJson() const;
+    static TitleStyle fromJson(const QJsonObject& json);
+    bool operator==(const TitleStyle& other) const;
+};
+
 struct Event {
     int id = 0;
     int mediaId = 0;
@@ -48,6 +65,7 @@ struct Event {
     int groupId = 0;     // events sharing groupId move together (A/V link)
     bool selected = false;
     PanKeys pan; // Source times keep motion aligned through splits and trims.
+    std::optional<TitleStyle> title;
     Framing framingAt(Time source) const;
     Time end() const { return start + length; }
 };
@@ -85,7 +103,7 @@ struct ProjectData {
     std::vector<Marker> markers;
     bool fillFrame = false;
     bool autoCrossfade = true;
-    bool smoothGaps = true;
+    bool smoothGaps = false;
     int nextId = 1;
     int activeEventId = 0; // Explicit selection, transient like Event::selected (included in undo).
 

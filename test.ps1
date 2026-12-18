@@ -1,14 +1,14 @@
-﻿param([string]$Encoder="h264_nvenc")
+﻿param([string]$Encoder="h264_nvenc", [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildFolder="Release")
 $ErrorActionPreference="Stop"
 if ($Encoder -notmatch '^[a-zA-Z0-9_]+$') { throw "Invalid encoder" }
 $env:TEMP=$env:TMP=(New-Item -ItemType Directory -Force "$PSScriptRoot\build\tmp").FullName
 $dir=(New-Item -ItemType Directory "$PSScriptRoot\build\test-$([guid]::NewGuid())").FullName
-$exe="$PSScriptRoot\build\Release\bin\Nevada.exe"
+$exe="$PSScriptRoot\build\$BuildFolder\bin\Nevada.exe"
 $tools="$PSScriptRoot\deps\ffmpeg\bin"
 & "$tools\ffmpeg.exe" -loglevel error -f lavfi -i testsrc2=size=3840x2160:rate=60 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libx264 -preset ultrafast -c:a aac "$dir\input.mp4"
 if ($LASTEXITCODE) { throw "Failed to generate source" }
-function Invoke-NevadaTest([string]$Arguments) {
-    $process=Start-Process -FilePath $exe -WorkingDirectory $dir -WindowStyle Hidden -ArgumentList $Arguments -Wait -PassThru
+function Invoke-NevadaTest([string]$Arguments, [string]$WorkingDirectory=$dir) {
+    $process=Start-Process -FilePath $exe -WorkingDirectory $WorkingDirectory -WindowStyle Hidden -ArgumentList $Arguments -Wait -PassThru
     if ($process.ExitCode) { throw "Nevada $Arguments failed ($($process.ExitCode))" }
 }
 Invoke-NevadaTest "--ui-test input.mp4 window.png"
@@ -23,6 +23,14 @@ $project=Get-Content $backup.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($project.tracks.Count -ne 2 -or $project.recoveryCursor -ne 500000 -or
     (Get-Item -LiteralPath $project.media[0].path).FullName -ne (Join-Path $dir "input.mp4")) {
     throw "Invalid recovery project"
+}
+$english=(New-Item -ItemType Directory -Path "$dir\english").FullName
+New-Item -ItemType Directory -Path "$english\data" | Out-Null
+Copy-Item -LiteralPath "$dir\data\settings.ini" -Destination "$english\data\settings.ini"
+Copy-Item -LiteralPath "$dir\input.mp4" -Destination "$english\input.mp4"
+Invoke-NevadaTest "--ui-test input.mp4 window.png en" $english
+if (!(Select-String -LiteralPath "$english\data\settings.ini" -SimpleMatch "language=es")) {
+    throw "Language preference did not switch back to Spanish"
 }
 Invoke-NevadaTest "--smoke-test input.mp4 output.mp4 $Encoder"
 $info = & "$tools\ffprobe.exe" -v error -show_streams -of json "$dir\output.mp4" | ConvertFrom-Json

@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.16)
-project(Nevada VERSION 0.7.0 LANGUAGES C CXX)
+project(Nevada VERSION 0.8.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,11 +38,12 @@ set(SOURCES
 )
 
 add_executable(Nevada WIN32 ${SOURCES})
-target_sources(Nevada PRIVATE assets/nevada.qrc assets/nevada.rc)
+target_sources(Nevada PRIVATE assets/nevada.qrc assets/nevada.rc src/ui/RenderUsage.cpp
+    src/engine/TitleGraphic.cpp src/ui/TitleEditor.cpp src/ui/Language.cpp src/ui/TaskbarIdentity.cpp)
 set_source_files_properties(assets/nevada.rc PROPERTIES
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/nevada.ico")
 target_include_directories(Nevada PRIVATE src assets)
-target_link_libraries(Nevada PRIVATE Qt5::Core Qt5::Gui Qt5::Widgets Qt5::Concurrent ffmpeg winmm shell32)
+target_link_libraries(Nevada PRIVATE Qt5::Core Qt5::Gui Qt5::Widgets Qt5::Concurrent ffmpeg winmm shell32 shlwapi pdh ole32)
 target_compile_definitions(Nevada PRIVATE NEVADA_VERSION="${PROJECT_VERSION}" __STDC_CONSTANT_MACROS _WIN32_WINNT=0x0601)
 if(MINGW)
     target_compile_options(Nevada PRIVATE -Wall -Wno-deprecated-declarations)

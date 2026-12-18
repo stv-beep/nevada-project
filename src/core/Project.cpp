@@ -2,6 +2,36 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <algorithm>
+#include <tuple>
+
+QJsonObject TitleStyle::toJson() const {
+    return {{"text",text},{"family",family},{"size",size},{"x",x},{"y",y},
+        {"color",color.name(QColor::HexArgb)},{"outlineColor",outlineColor.name(QColor::HexArgb)},
+        {"outline",outline},{"bold",bold},{"italic",italic},{"shadow",shadow}};
+}
+
+TitleStyle TitleStyle::fromJson(const QJsonObject& json) {
+    TitleStyle style;
+    style.text=json["text"].toString(style.text).left(2000);
+    style.family=json["family"].toString(style.family);
+    style.size=std::clamp(json["size"].toDouble(style.size),1.,40.);
+    style.x=std::clamp(json["x"].toDouble(style.x),0.,100.);
+    style.y=std::clamp(json["y"].toDouble(style.y),0.,100.);
+    const QColor fill(json["color"].toString()), stroke(json["outlineColor"].toString());
+    if(fill.isValid()) style.color=fill;
+    if(stroke.isValid()) style.outlineColor=stroke;
+    style.outline=std::clamp(json["outline"].toDouble(style.outline),0.,25.);
+    style.bold=json["bold"].toBool(style.bold);
+    style.italic=json["italic"].toBool(style.italic);
+    style.shadow=json["shadow"].toBool(style.shadow);
+    return style;
+}
+
+bool TitleStyle::operator==(const TitleStyle& other) const {
+    return std::tie(text,family,size,x,y,color,outlineColor,outline,bold,italic,shadow)==
+        std::tie(other.text,other.family,other.size,other.x,other.y,other.color,
+                 other.outlineColor,other.outline,other.bold,other.italic,other.shadow);
+}
 
 Framing Event::framingAt(Time source) const {
     if(pan.empty()) return {};
@@ -82,6 +112,7 @@ QJsonObject ProjectData::toJson() const {
             k["fadeIn"] = t2j(e.fadeIn);
             k["fadeOut"] = t2j(e.fadeOut);
             k["gain"] = e.gain;
+            if(e.title) k["title"] = e.title->toJson();
             if(!e.pan.empty()){
                 QJsonArray keys;
                 for(const auto& key:e.pan){
@@ -117,7 +148,7 @@ ProjectData ProjectData::fromJson(const QJsonObject& o) {
     p.fps = {o["fpsNum"].toInt(60), o["fpsDen"].toInt(1)};
     p.sampleRate = o["sampleRate"].toInt(48000);
     // Projects saved before 0.3 used hard cuts on overlap.
-    p.smoothGaps = o["smoothGaps"].toBool(true);
+    p.smoothGaps = o["smoothGaps"].toBool(p.smoothGaps);
     p.autoCrossfade = o["autoCrossfade"].toBool(false);
     p.nextId = o["nextId"].toInt(1);
     for (const auto& v : o["media"].toArray()) {
@@ -147,6 +178,7 @@ ProjectData ProjectData::fromJson(const QJsonObject& o) {
             e.fadeIn = j2t(k["fadeIn"]);
             e.fadeOut = j2t(k["fadeOut"]);
             e.gain = k["gain"].toDouble(1.0);
+            if(k["title"].isObject()) e.title=TitleStyle::fromJson(k["title"].toObject());
             for(const auto& key:k["panCrop"].toArray()){
                 auto row=key.toArray();
                 if(row.size()!=Framing::Count+1 || !row.at(0).isDouble()) continue;

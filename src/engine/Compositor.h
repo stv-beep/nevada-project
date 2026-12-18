@@ -1,10 +1,12 @@
 ﻿#pragma once
 #include "core/Project.h"
+#include "engine/TitleGraphic.h"
 #include "media/VideoDecoder.h"
 #include <QImage>
 #include <QRect>
 #include <map>
 #include <QFuture>
+#include <QThreadPool>
 #include <memory>
 #include <vector>
 
@@ -27,6 +29,12 @@ public:
     std::vector<Layer> layersAt(const ProjectData& p, Time t, int w, int h) const;
 
     QImage compose(const ProjectData& p, Time t, int w, int h);
+    struct CompositionTiming {
+        qint64 decodeNs=0, scaleNs=0, paintNs=0;
+        int frames=0;
+    };
+    void composeInto(const std::vector<Layer>& layers, Time t, QImage& out,
+                     CompositionTiming* timing=nullptr, QThreadPool* renderPool=nullptr);
 
     // Directly composite full-frame NV12 sources into an encoder buffer.
     bool composeNV12(const std::vector<Layer>& layers, Time t, AVFrame* dst);
@@ -57,6 +65,8 @@ private:
     std::map<int, std::vector<PooledDecoder>> m_pool;  // by media id
     std::map<int, QImage> m_imageCache;                // by media id (original)
     std::map<int, QImage> m_scaledCache;               // by media id (last scaled)
+    struct CachedTitle { TitleStyle style; QSize canvas; TitleGraphic graphic; };
+    std::map<int, CachedTitle> m_titleCache;
     VideoDecoder* m_lastDecoder = nullptr;
 };
 

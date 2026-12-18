@@ -1,4 +1,5 @@
 #include "media/MediaProbe.h"
+#include "ui/Language.h"
 #include "media/VideoDecoder.h"
 #include <QFileInfo>
 #include <QImageReader>
@@ -66,7 +67,7 @@ bool probe(const QString& path, MediaInfo& out, QString* error) {
     }
     avformat_close_input(&fmt);
     if (!out.hasVideo && !out.hasAudio) {
-        if (error) *error = "No video or audio streams";
+        if (error) *error = Ui::text("El archivo no contiene pistas de vídeo ni de audio.");
         return false;
     }
     if (out.duration <= 0) out.duration = 10 * kSecond;

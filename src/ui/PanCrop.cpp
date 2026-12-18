@@ -1,4 +1,5 @@
 ﻿#include "PanCrop.h"
+#include "ui/Language.h"
 #include "engine/Compositor.h"
 #include <QtWidgets>
 #include <algorithm>
@@ -17,7 +18,7 @@ public:
         p.fillRect(rect(),Qt::black);
         if(frame.isNull()){
             p.setPen(Qt::white);
-            p.drawText(rect(),Qt::AlignCenter,"Fotograma no disponible");
+            p.drawText(rect(),Qt::AlignCenter,Ui::text("Fotograma no disponible"));
         } else drawFramed(p,frame,size(),fit,framing);
     }
     void mousePressEvent(QMouseEvent* e) override { last=e->pos(); }
@@ -52,10 +53,10 @@ void editPanCrop(QWidget* parent,Document& doc,int id,QString proxy){
     auto form=new QFormLayout;
     body->addLayout(form);
     using F=Framing;
-    const QStringList names={"Zoom","Posición X","Posición Y","Izquierda","Derecha","Arriba","Abajo"};
+    const QStringList names={"Zoom",Ui::text("Posición X"),Ui::text("Posición Y"),Ui::text("Izquierda"),Ui::text("Derecha"),Ui::text("Arriba"),Ui::text("Abajo")};
     QDoubleSpinBox* fields[F::Count];
     for(int i=0;i<F::Count;++i){
-        if(i==F::Left) form->addRow(new QLabel("Recortar bordes"));
+        if(i==F::Left) form->addRow(new QLabel(Ui::text("Recortar bordes")));
         auto field=fields[i]=new QDoubleSpinBox;
         field->setObjectName("panField"+QString::number(i));
         field->setRange(F::minimum(i),F::maximum(i));
@@ -64,9 +65,9 @@ void editPanCrop(QWidget* parent,Document& doc,int id,QString proxy){
         field->setKeyboardTracking(false);
         form->addRow(names[i],field);
     }
-    auto clear=new QPushButton("Restablecer todo");
+    auto clear=new QPushButton(Ui::text("Restablecer todo"));
     form->addRow(clear);
-    layout->addWidget(new QLabel("Arrastra la imagen para moverla y usa la rueda para ampliar. Cada cambio crea o actualiza una clave."));
+    layout->addWidget(new QLabel(Ui::text("Arrastra la imagen para moverla y usa la rueda para ampliar. Cada cambio crea o actualiza una clave.")));
     auto row=new QHBoxLayout;
     layout->addLayout(row);
     auto timecode=new QLabel;
@@ -80,13 +81,13 @@ void editPanCrop(QWidget* parent,Document& doc,int id,QString proxy){
     layout->addLayout(actions);
     auto keys=new QComboBox;
     actions->addWidget(keys,1);
-    auto add=new QPushButton("Añadir clave");
-    auto remove=new QPushButton("Eliminar clave");
+    auto add=new QPushButton(Ui::text("Añadir clave"));
+    auto remove=new QPushButton(Ui::text("Eliminar clave"));
     actions->addWidget(add);
     actions->addWidget(remove);
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText("Aplicar");
-    buttons->button(QDialogButtonBox::Cancel)->setText("Cancelar");
+    buttons->button(QDialogButtonBox::Ok)->setText(Ui::text("Aplicar"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(Ui::text("Cancelar"));
     actions->addWidget(buttons);
     for(auto button:dialog.findChildren<QPushButton*>()) button->setAutoDefault(false);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
@@ -107,7 +108,7 @@ void editPanCrop(QWidget* parent,Document& doc,int id,QString proxy){
         }
         timecode->setText(formatTimecode(position(),fps));
         keys->clear();
-        keys->addItem("Fotogramas clave");
+        keys->addItem(Ui::text("Fotogramas clave"));
         for(const auto& key:clip.pan){
             auto local=snapToFrame(key.first-clip.offset,fps);
             if(local<0 || local>=clip.length) continue;

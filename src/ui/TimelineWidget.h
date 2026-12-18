@@ -34,6 +34,8 @@ class TimelineWidget : public QWidget {
     int zoomAnchor=180;
     QTimer zoomTimer;
     int scroll=0, top=0;
+    std::optional<Time> renderPosition;
+    int scrollBeforeRender=0;
     QPoint origin;
     Time anchor=0, delta=0;
     bool moving=false, selecting=false;
@@ -54,6 +56,8 @@ public:
     void zoom(double factor, int at=-1);
     void follow();
     void resetView();
+    void setRenderPosition(std::optional<Time> position);
+    void addTitle(Time at,int track);
     void showTrack(int id);
     std::function<QString(const QString&)> proxyPath;
 };

@@ -1,4 +1,5 @@
 ﻿#include "engine/Renderer.h"
+#include "ui/Language.h"
 #include "engine/Compositor.h"
 #include "engine/AudioMixer.h"
 #include "media/MediaProbe.h"
@@ -25,29 +26,29 @@ bool isHwEncoder(const QString& n) {
     return n.contains("nvenc") || n.contains("amf") || n.contains("qsv");
 }
 
-void applyEncoderOptions(const QString& name, AVDictionary** opts) {
+void applyEncoderOptions(const QString& name, AVDictionary** opts, bool fast) {
     if (name.contains("nvenc")) {
-        av_dict_set(opts, "preset", "p5", 0);
+        av_dict_set(opts, "preset", fast ? "p2" : "p5", 0);
         av_dict_set(opts, "tune", "hq", 0);
         av_dict_set(opts, "rc", "vbr", 0);
         av_dict_set(opts, "spatial-aq", "1", 0);
     } else if (name.contains("amf")) {
-        av_dict_set(opts, "quality", "quality", 0);
+        av_dict_set(opts, "quality", fast ? "speed" : "quality", 0);
         av_dict_set(opts, "rc", "vbr_peak", 0);
     } else if (name.contains("qsv")) {
-        av_dict_set(opts, "preset", "medium", 0);
+        av_dict_set(opts, "preset", fast ? "veryfast" : "medium", 0);
     } else if (name == "libx264") {
-        av_dict_set(opts, "preset", "medium", 0);
+        av_dict_set(opts, "preset", fast ? "veryfast" : "medium", 0);
     } else if (name == "libx265") {
-        av_dict_set(opts, "preset", "fast", 0);
+        av_dict_set(opts, "preset", fast ? "veryfast" : "fast", 0);
     } else if (name == "libsvtav1") {
-        av_dict_set(opts, "preset", "8", 0);
+        av_dict_set(opts, "preset", fast ? "10" : "8", 0);
     }
 }
 
-AVCodecContext* makeVideoEncoder(const QString& name, int w, int h, Rational fps, int64_t bitrate, bool globalHeader, QString* err) {
+AVCodecContext* makeVideoEncoder(const QString& name, int w, int h, Rational fps, int64_t bitrate, bool globalHeader, QString* err, bool fast=false) {
     const AVCodec* codec = avcodec_find_encoder_by_name(name.toUtf8().constData());
-    if (!codec) { if (err) *err = "Encoder not found: " + name; return nullptr; }
+    if (!codec) { if (err) *err = Ui::text("Codificador no encontrado: ") + name; return nullptr; }
     AVCodecContext* c = avcodec_alloc_context3(codec);
     c->width = w;
     c->height = h;
@@ -65,11 +66,11 @@ AVCodecContext* makeVideoEncoder(const QString& name, int w, int h, Rational fps
     c->sample_aspect_ratio = {1, 1};
     if (globalHeader) c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     AVDictionary* opts = nullptr;
-    applyEncoderOptions(name, &opts);
+    applyEncoderOptions(name, &opts, fast);
     int r = avcodec_open2(c, codec, &opts);
     av_dict_free(&opts);
     if (r < 0) {
-        if (err) *err = QString("Cannot open encoder %1: %2").arg(name, MediaProbe::ffmpegErr(r));
+        if (err) *err = QString(Ui::text("No se pudo abrir el codificador %1: %2")).arg(name, MediaProbe::ffmpegErr(r));
         avcodec_free_context(&c);
         return nullptr;
     }
@@ -121,8 +122,8 @@ Renderer::Renderer(ProjectSnapshot project, RenderSettings s, QObject* parent)
 void Renderer::run() {
     QString err;
     bool ok = render(err);
-    if (m_cancel) emit done(false, "Render cancelled");
-    else emit done(ok, ok ? QString("Rendered to %1").arg(m_s.path) : err);
+    if (m_cancel) emit done(false, Ui::text("Exportación cancelada"));
+    else emit done(ok, ok ? QString(Ui::text("Vídeo exportado a %1")).arg(m_s.path) : err);
 }
 
 bool Renderer::render(QString& err) {
@@ -132,7 +133,7 @@ bool Renderer::render(QString& err) {
     int64_t startFrame = timeToFrame(m_s.start, fps);
     int64_t endFrame = timeToFrame(m_s.end, fps);
     int64_t total = endFrame - startFrame;
-    if (total <= 0) { err = "Nothing to render (empty range)"; return false; }
+    if (total <= 0) { err = Ui::text("No hay nada que exportar en el intervalo seleccionado."); return false; }
 
     AVFormatContext* oc = nullptr;
     AVCodecContext* vctx = nullptr;
@@ -141,9 +142,9 @@ bool Renderer::render(QString& err) {
     AVFrame* aframe = nullptr;
     AVPacket* pkt = av_packet_alloc();
     SwsContext* rgb2yuv = nullptr;
-    bool headerWritten = false;
+
     Guard cleanup{[&] {
-        if (headerWritten) av_write_trailer(oc);
+
         if (oc && !(oc->oformat->flags & AVFMT_NOFILE)) avio_closep(&oc->pb);
         avformat_free_context(oc);
         avcodec_free_context(&vctx);
@@ -156,11 +157,11 @@ bool Renderer::render(QString& err) {
 
     QByteArray path = m_s.path.toUtf8();
     if (avformat_alloc_output_context2(&oc, nullptr, nullptr, path.constData()) < 0 || !oc) {
-        err = "Unsupported output container";
+        err = Ui::text("Contenedor de salida no compatible.");
         return false;
     }
     bool globalHeader = oc->oformat->flags & AVFMT_GLOBALHEADER;
-    vctx = makeVideoEncoder(m_s.encoder, W, H, fps, int64_t(m_s.bitrateMbps) * 1000000, globalHeader, &err);
+    vctx = makeVideoEncoder(m_s.encoder, W, H, fps, int64_t(m_s.bitrateMbps) * 1000000, globalHeader, &err, m_s.fastEncode);
     if (!vctx) return false;
     AVStream* vst = avformat_new_stream(oc, nullptr);
     avcodec_parameters_from_context(vst->codecpar, vctx);
@@ -183,7 +184,7 @@ bool Renderer::render(QString& err) {
         actx->bit_rate = int64_t(m_s.audioKbps) * 1000;
         actx->time_base = {1, rate};
         if (globalHeader) actx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-        if (avcodec_open2(actx, ac, nullptr) < 0) { err = "Cannot open AAC encoder"; return false; }
+        if (avcodec_open2(actx, ac, nullptr) < 0) { err = Ui::text("No se pudo abrir el codificador AAC."); return false; }
         ast = avformat_new_stream(oc, nullptr);
         avcodec_parameters_from_context(ast->codecpar, actx);
         ast->time_base = actx->time_base;
@@ -197,14 +198,14 @@ bool Renderer::render(QString& err) {
 
     if (!(oc->oformat->flags & AVFMT_NOFILE)) {
         int r = avio_open(&oc->pb, path.constData(), AVIO_FLAG_WRITE);
-        if (r < 0) { err = "Cannot write file: " + MediaProbe::ffmpegErr(r); return false; }
+        if (r < 0) { err = Ui::text("No se pudo escribir el archivo: ") + MediaProbe::ffmpegErr(r); return false; }
     }
     AVDictionary* mux = nullptr;
-    av_dict_set(&mux, "movflags", "+faststart", 0);
+    if (m_s.fastStart) av_dict_set(&mux, "movflags", "+faststart", 0);
     int r = avformat_write_header(oc, &mux);
     av_dict_free(&mux);
-    if (r < 0) { err = "Cannot write header: " + MediaProbe::ffmpegErr(r); return false; }
-    headerWritten = true;
+    if (r < 0) { err = Ui::text("No se pudo escribir la cabecera: ") + MediaProbe::ffmpegErr(r); return false; }
+
 
     vframe = av_frame_alloc();
     vframe->format = vctx->pix_fmt;
@@ -251,8 +252,17 @@ bool Renderer::render(QString& err) {
 
     QElapsedTimer timer;
     timer.start();
+    QImage composition;
+    QThreadPool layerWorkers;
+    layerWorkers.setMaxThreadCount(2);
+    Compositor::CompositionTiming compositionTiming;
+    QElapsedTimer stageClock;
+    qint64 prepareNs=0, outputColorNs=0, encodeNs=0, audioNs=0;
     qint64 lastReport = 0;
+    int64_t lastFrame = 0;
+    double renderRate = 0;
     for (int64_t n = 0; n < total && !m_cancel; ++n) {
+        if(m_s.profileStages) stageClock.start();
         Time t = frameToTime(startFrame + n, fps);
         av_frame_make_writable(vframe);
         auto layers = comp.layersAt(p, t, W, H);
@@ -263,44 +273,75 @@ bool Renderer::render(QString& err) {
             done = true;
         } else if (comp.composeNV12(layers,t,vframe)) {
             done = true;
-        } else if (layers.size() == 1 && !layers[0].media->isImage && layers[0].opacity >= 0.999 &&
+        } else if (layers.size() == 1 && layers[0].media && !layers[0].media->isImage && layers[0].opacity >= 0.999 &&
                    layers[0].framing==Framing{} && layers[0].rect == QRect(0, 0, W, H)) {
             // Fast path: decode -> scale/convert straight into the encoder frame
             AVFrame* src = comp.decodedFrame(layers[0], t);
             if (src && comp.lastDecoder()) done = comp.lastDecoder()->scaleInto(src, vframe);
         }
         if (!done) {
-            QImage img = comp.compose(p, t, W, H);
-            rgb2yuv = sws_getCachedContext(rgb2yuv, W, H, AV_PIX_FMT_BGRA, W, H, AVPixelFormat(vframe->format),
-                                           SWS_BICUBIC, nullptr, nullptr, nullptr);
-            const int* coefRgb = sws_getCoefficients(SWS_CS_DEFAULT);
-            const int* coef709 = sws_getCoefficients(SWS_CS_ITU709);
-            sws_setColorspaceDetails(rgb2yuv, coefRgb, 1, coef709, 0, 0, 1 << 16, 1 << 16);
-            const uint8_t* srcData[4] = {img.constBits(), nullptr, nullptr, nullptr};
-            int srcLs[4] = {int(img.bytesPerLine()), 0, 0, 0};
+            if (composition.isNull()) composition = QImage(W, H, QImage::Format_ARGB32_Premultiplied);
+            comp.composeInto(layers, t, composition, m_s.profileStages?&compositionTiming:nullptr,
+                             layers.size()>1?&layerWorkers:nullptr);
+            if(m_s.profileStages){
+                prepareNs+=stageClock.nsecsElapsed();
+                stageClock.start();
+            }
+            if (!rgb2yuv) {
+                rgb2yuv = sws_getContext(W, H, AV_PIX_FMT_BGRA, W, H, AVPixelFormat(vframe->format),
+                                       SWS_BICUBIC, nullptr, nullptr, nullptr);
+                if (!rgb2yuv) { err = Ui::text("No se pudo preparar la conversión de color."); return false; }
+                const int* coefRgb = sws_getCoefficients(SWS_CS_DEFAULT);
+                const int* coef709 = sws_getCoefficients(SWS_CS_ITU709);
+                sws_setColorspaceDetails(rgb2yuv, coefRgb, 1, coef709, 0, 0, 1 << 16, 1 << 16);
+            }
+            const uint8_t* srcData[4] = {composition.constBits(), nullptr, nullptr, nullptr};
+            int srcLs[4] = {int(composition.bytesPerLine()), 0, 0, 0};
             sws_scale(rgb2yuv, srcData, srcLs, 0, H, vframe->data, vframe->linesize);
+            if(m_s.profileStages) outputColorNs+=stageClock.nsecsElapsed();
         }
+        else if(m_s.profileStages) prepareNs+=stageClock.nsecsElapsed();
+        if(m_s.profileStages) stageClock.start();
         vframe->pts = n;
         if (avcodec_send_frame(vctx, vframe) < 0 || !writePackets(vctx, vst)) {
-            err = "Video encoding failed";
+            err = Ui::text("Error al codificar el vídeo.");
             return false;
         }
+        if(m_s.profileStages){
+            encodeNs+=stageClock.nsecsElapsed();
+            stageClock.start();
+        }
         int64_t audioTarget = int64_t(double(frameToTime(n + 1, fps)) * rate / kSecond);
-        if (!encodeAudioUntil(audioTarget)) { err = "Audio encoding failed"; return false; }
+        if (!encodeAudioUntil(audioTarget)) { err = Ui::text("Error al codificar el audio."); return false; }
+        if(m_s.profileStages) audioNs+=stageClock.nsecsElapsed();
 
         qint64 ms = timer.elapsed();
-        if (ms - lastReport > 200 || n == total - 1) {
+        if (n == 0 || ms - lastReport > 200 || n == total - 1) {
+            const auto interval = ms - lastReport;
+            if (interval > 0) {
+                const double recent = (n + 1 - lastFrame) * 1000. / interval;
+                const double weight = 1. - std::exp(-interval / 4000.);
+                renderRate = renderRate > 0 ? renderRate + weight * (recent - renderRate) : recent;
+            }
+            lastFrame = n + 1;
             lastReport = ms;
-            emit progress(int(n + 1), int(total), ms > 0 ? (n + 1) * 1000.0 / ms : 0.0);
+            emit progress(int(n + 1), int(total), renderRate, t, int(layers.size()), !done);
         }
     }
     if (m_cancel) return false;
+    if(m_s.profileStages){
+        fprintf(stderr,"Stages (wall ms): prepare %.0f, convert output %.0f, encode/write video %.0f, audio %.0f\n",
+                prepareNs/1e6,outputColorNs/1e6,encodeNs/1e6,audioNs/1e6);
+        fprintf(stderr,"General RGB compositor (%d frames, sum across layers in ms): decode/download %.0f, prepare images %.0f, paint %.0f\n",
+                compositionTiming.frames,compositionTiming.decodeNs/1e6,compositionTiming.scaleNs/1e6,compositionTiming.paintNs/1e6);
+    }
+    emit finalizing();
     if (avcodec_send_frame(vctx, nullptr) < 0 || !writePackets(vctx, vst) ||
         (actx && (avcodec_send_frame(actx, nullptr) < 0 || !writePackets(actx, ast)))) {
-        err = "Error al escribir los últimos fotogramas.";
+        err = Ui::text("Error al escribir los últimos fotogramas.");
         return false;
     }
-    headerWritten = false;
+
     int trailer = av_write_trailer(oc);
     int closed = avio_closep(&oc->pb);
     if (trailer < 0 || closed < 0) {
