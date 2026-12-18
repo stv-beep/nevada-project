@@ -65,11 +65,15 @@ void ProxyQueue::startNext(){
         partial=folder+"/"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".tmp.mp4";
         percent=0;
         duration=durations.value(source);
-        worker.start(QCoreApplication::applicationDirPath()+"/ffmpeg.exe",
-            {"-nostdin","-v","error","-progress","pipe:1","-threads","3","-noautorotate","-i",source,
+        QStringList args={"-nostdin","-v","error","-progress","pipe:1","-threads","3","-noautorotate","-i",source,
              "-map","0:V:0","-an","-sn","-dn","-vf","scale=960:960:force_original_aspect_ratio=decrease:force_divisible_by=2",
-             "-fps_mode","passthrough","-c:v","libx264","-threads","2","-preset","veryfast","-crf","21",
-             "-g","30","-pix_fmt","yuv420p","-fs","768M","-n",partial});
+             "-fps_mode","passthrough","-threads","2"};
+        if(avcodec_find_encoder_by_name("libx264"))
+            args << "-c:v" << "libx264" << "-preset" << "veryfast" << "-crf" << "21";
+        else
+            args << "-c:v" << "libopenh264" << "-b:v" << "3M";
+        args << "-g" << "30" << "-pix_fmt" << "yuv420p" << "-fs" << "768M" << "-n" << partial;
+        worker.start(QCoreApplication::applicationDirPath()+"/ffmpeg.exe",args);
         break;
     }
 }

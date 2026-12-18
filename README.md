@@ -4,6 +4,8 @@
 
 **Version 0.8.1 · Windows x64 · Early development**
 
+Download the portable Windows build from [GitHub Releases](https://github.com/stv-beep/nevada-project/releases). Extract the entire ZIP into a writable folder and run `Nevada.exe`.
+
 Nevada is a lightweight desktop video editor for cutting and mixing footage on a multitrack timeline. Its editing workflow and keyboard shortcuts are inspired by VEGAS Pro 19. You can trim linked video and audio, blend two shots by overlapping them, and export an MP4 at up to **3840 × 2160 at 60 fps**.
 
 Nevada uses C++17, Qt Widgets and FFmpeg. It scales down the preview to reduce processing work and renders from the original media. The interface is available in Spanish and English. Choose **Opciones → Idioma / Language** or **Options → Language / Idioma**, then reopen Nevada. The preference is stored in `data/settings.ini` beside the executable. Native file dialogs follow the Windows language.
@@ -163,7 +165,7 @@ The general compositor prepares up to three video layers concurrently during exp
 | NVIDIA NVENC | H.264 export tested at 4K60 on a GeForce RTX 4070 |
 | AMD AMF | Available when detected. Radeon hardware testing is pending |
 | Intel Quick Sync | Available when detected. Hardware testing is pending |
-| CPU | Use x264 for H.264 if hardware encoding is unavailable |
+| CPU | Use OpenH264 for H.264 in the portable download. x264 is available with an FFmpeg build that includes it. |
 
 The export dialog probes hardware encoders at 1080p. Support at 4K depends on the GPU, driver and codec. The selected frame rate describes the output video. Export speed varies with the source material and timeline.
 
@@ -186,6 +188,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Run
 ```
 
 Omit `-Run` to build without launching. The script puts build files under `build/Release` and temporary files under `build/tmp`.
+
+The portable download uses the FFmpeg build listed in [third-party software](THIRD_PARTY.md). Extract the FFmpeg archive into a folder, then pass that folder to `build.ps1 -FFmpegRoot <folder> -BuildFolder ReleaseLGPL`. Use a separate build folder when switching between FFmpeg builds. The files in `build/ReleaseLGPL/bin` contain the runtime.
+
+## License
+
+Nevada is licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later). See [LICENSE](LICENSE) and [third-party software](THIRD_PARTY.md).
 
 ## Run the smoke test
 

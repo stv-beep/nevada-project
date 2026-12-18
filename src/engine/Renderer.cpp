@@ -89,6 +89,7 @@ const QList<EncoderOption>& Renderer::allEncoders() {
         {"h264_qsv", "Intel QuickSync - H.264", "H.264", true},
         {"hevc_qsv", "Intel QuickSync - HEVC (H.265)", "HEVC", true},
         {"libx264", "CPU x264 - H.264", "H.264", false},
+        {"libopenh264", "CPU OpenH264 - H.264", "H.264", false},
         {"libx265", "CPU x265 - HEVC (H.265)", "HEVC", false},
         {"libsvtav1", "CPU SVT-AV1 - AV1", "AV1", false},
     };
