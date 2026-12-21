@@ -89,6 +89,7 @@ void PlaybackEngine::play(Time from, double speed, bool loop, Time loopStart, Ti
         auto mixer = std::make_shared<AudioMixer>(rate);
         m_audioPos = int64_t(double(from) * rate / kSecond);
         m_audio.start(rate, [this, mixer, rate](float* out, int frames) {
+            StereoPeak peak;
             ProjectSnapshot p;
             bool loop;
             Time ls, le;
@@ -107,14 +108,15 @@ void PlaybackEngine::play(Time from, double speed, bool loop, Time loopStart, Ti
                     if (m_audioPos >= leS) m_audioPos = lsS;
                     int n = int(std::min<int64_t>(frames - done, leS - m_audioPos));
                     if (n <= 0) break;
-                    mixer->mix(*p, m_audioPos, n, out + done * 2);
+                    mixer->mix(*p, m_audioPos, n, out + done * 2, &peak);
                     m_audioPos += n;
                     done += n;
                 }
             } else {
-                mixer->mix(*p, m_audioPos, frames, out);
+                mixer->mix(*p, m_audioPos, frames, out, &peak);
                 m_audioPos += frames;
             }
+            return peak;
         });
     }
 }

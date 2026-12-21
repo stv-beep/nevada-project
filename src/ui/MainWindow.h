@@ -8,6 +8,7 @@ class QLabel;
 class QComboBox;
 class QCheckBox;
 class MediaPoolWidget;
+class MasterMeter;
 class PreviewWidget;
 class TimelineWidget;
 
@@ -16,6 +17,7 @@ class MainWindow : public QMainWindow {
     PlaybackEngine player;
     MediaPoolWidget* pool;
     PreviewWidget* preview;
+    MasterMeter* masterMeter;
     TimelineWidget* timeline;
     QTimer* timer;
     QComboBox *quality,*canvas,*framing;

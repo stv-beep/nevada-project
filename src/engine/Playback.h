@@ -27,6 +27,7 @@ public:
     bool isPlaying() const { return m_playing; }
     double speed() const { return m_speed; }
     Time position() const;  // current playback position
+    StereoPeak takeAudioPeak() { return m_audio.takePeak(); }
 
 signals:
     void frameReady(const QImage& img, qint64 time);

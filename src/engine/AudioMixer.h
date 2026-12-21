@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Project.h"
+#include "engine/StereoPeak.h"
 #include "media/AudioDecoder.h"
 #include <map>
 #include <memory>
@@ -11,7 +12,7 @@ class AudioMixer {
 public:
     explicit AudioMixer(int sampleRate = 48000) : m_rate(sampleRate) {}
     // timeline position in samples (at sampleRate)
-    void mix(const ProjectData& p, int64_t pos, int frames, float* out);
+    void mix(const ProjectData& p, int64_t pos, int frames, float* out, StereoPeak* peak=nullptr);
     void clearCache() { m_pool.clear(); }
     int sampleRate() const { return m_rate; }
 

@@ -16,6 +16,12 @@ Project artwork is available as a [transparent horizontal logo](assets/logo.png)
 
 ![Nevada 0.4.1 showing a continuous strip of video thumbnails, linked audio and track handles](docs/nevada-0.4.1.png)
 
+## Stereo master meter
+
+The current source build shows left and right master peaks in dBFS beside the preview while playing at normal speed. The **CLIP** indicator lights when the mix exceeds 0 dBFS and stays lit after playback stops. After adjusting the clip or track volume, click **CLIP** to clear it and play the section again.
+
+Drag the volume slider beside **M** and **S** on an audio track to adjust its level from −60 to +24 dB. **0 dB** keeps the original level and a positive value boosts all clips on the track. Right-click the track header for **Track Volume…**, which accepts an exact value, or **Reset Track Volume** to return to 0 dB.
+
 ## Color correction per clip
 
 Right-click a video or still-image clip and choose **Color Correction…** to adjust **Exposure**, **Contrast**, **Saturation**, and **Temperature**. The preview updates as you move the sliders. Use the timeline slider to check another frame or **Show Original** to compare. **Apply** saves the correction with that clip and includes it in exports. You can undo the edit or use **Reset All** in the dialog.

@@ -1,6 +1,7 @@
 #include "core/Document.h"
 #include "ui/Language.h"
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -381,6 +382,16 @@ void Document::setEventGain(int id, double gain) {
     if (!event || event->gain == gain) return;
     checkpoint("Clip level");
     event->gain = gain;
+    commit();
+}
+
+void Document::setTrackVolumeDb(int id, double db) {
+    auto* track = data.findTrack(id);
+    if (!track || track->type != TrackType::Audio || !std::isfinite(db)) return;
+    const double level = std::pow(10.0, std::clamp(db, minTrackVolumeDb, maxTrackVolumeDb) / 20.0);
+    if (track->level == level) return;
+    checkpoint(Ui::text("Volumen de pista"));
+    track->level = level;
     commit();
 }
 

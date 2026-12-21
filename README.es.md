@@ -16,6 +16,12 @@ Los recursos gráficos del proyecto incluyen un [logo horizontal con fondo trans
 
 ![Nevada 0.4.1 con miniaturas continuas, audio enlazado y controles de pista](docs/nevada-0.4.1.png)
 
+## Medidor maestro estéreo
+
+La compilación del código fuente actual muestra los picos del canal izquierdo y derecho en dBFS junto a la vista previa durante la reproducción a velocidad normal. **CLIP** se enciende cuando la mezcla supera 0 dBFS y sigue encendido al detenerla. Después de ajustar el volumen de los clips o las pistas, haz clic en **CLIP** para borrar el aviso y reproduce el tramo otra vez.
+
+Arrastra la barra de volumen junto a **M** y **S** en una pista de audio para ajustar su nivel de −60 a +24 dB. **0 dB** conserva el nivel original y un valor positivo sube todos los clips de la pista. Haz clic derecho en la cabecera y elige **Volumen de pista…** para introducir un valor exacto o **Restablecer volumen de pista** para volver a 0 dB.
+
 ## Corrección de color por clip
 
 Haz clic derecho en un clip de vídeo o imagen fija y elige **Corrección de color…** para ajustar **Exposición**, **Contraste**, **Saturación** y **Temperatura**. La vista previa se actualiza al mover los deslizadores. Usa el deslizador de tiempo para revisar otro fotograma o **Mostrar original** para comparar. **Aplicar** guarda la corrección con el clip y la incluye en las exportaciones. Puedes deshacer la edición o usar **Restablecer todo** en el diálogo.

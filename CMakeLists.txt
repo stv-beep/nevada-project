@@ -40,7 +40,7 @@ set(SOURCES
 add_executable(Nevada WIN32 ${SOURCES})
 target_sources(Nevada PRIVATE assets/nevada.qrc assets/nevada.rc src/ui/RenderUsage.cpp
     src/engine/TitleGraphic.cpp src/ui/TitleEditor.cpp src/ui/ClipColorEditor.cpp
-    src/ui/Language.cpp src/ui/TaskbarIdentity.cpp)
+    src/ui/Language.cpp src/ui/TaskbarIdentity.cpp src/ui/MasterMeter.cpp)
 set_source_files_properties(assets/nevada.rc PROPERTIES
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/nevada.ico")
 target_include_directories(Nevada PRIVATE src assets)

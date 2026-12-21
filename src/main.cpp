@@ -142,6 +142,45 @@ static int smokeTest(const QStringList& args) {
         d.undoEdit();
         d.undoEdit();
     }
+    {
+        AudioMixer mixer;
+        auto testMix = d.data;
+        auto& audioTrack = testMix.tracks[1];
+        float samples[8192];
+        StereoPeak normal;
+        mixer.mix(testMix, 0, 4096, samples, &normal);
+        if (normal.left <= 0 || normal.right <= 0 || normal.clipped()) return 90;
+        Document volume;
+        volume.data = testMix;
+        volume.addTrack(TrackType::Audio);
+        const auto trackId = audioTrack.id;
+        const double factor = std::pow(10.0, 6.0 / 20);
+        volume.setTrackVolumeDb(trackId, 6.0);
+        StereoPeak boosted;
+        AudioMixer(volume.data.sampleRate).mix(volume.data, 0, 4096, samples, &boosted);
+        const auto roundTrip = ProjectData::fromJson(volume.data.toJson());
+        if (std::abs(boosted.left - normal.left * factor) > 0.0001 ||
+            std::abs(boosted.right - normal.right * factor) > 0.0001 ||
+            volume.data.tracks.back().level != 1.0 || volume.findEvent(audio)->gain != 1.0 ||
+            std::abs(roundTrip.tracks[1].level - factor) > 0.0001) {
+            qWarning("Track volume: normal %f/%f, boosted %f/%f, saved gain %f",
+                     normal.left, normal.right, boosted.left, boosted.right, roundTrip.tracks[1].level);
+            return 93;
+        }
+        volume.undoEdit();
+        if (volume.data.findTrack(trackId)->level != 1.0) return 94;
+        audioTrack.level = 2.0 / std::max(normal.left, normal.right);
+        StereoPeak overload;
+        mixer.mix(testMix, 0, 4096, samples, &overload);
+        if (!overload.clipped() ||
+            std::none_of(std::begin(samples), std::end(samples), [](float value) { return std::abs(value) == 1.0f; }) ||
+            std::any_of(std::begin(samples), std::end(samples), [](float value) { return std::abs(value) > 1.0f; }))
+            return 91;
+        audioTrack.mute = true;
+        StereoPeak silence;
+        mixer.mix(testMix, 0, 4096, samples, &silence);
+        if (silence.left != 0 || silence.right != 0) return 92;
+    }
     d.editEdge(video,Edge::Start,kSecond/4);
     for(auto id:{video,audio}){
         auto ev=d.findEvent(id);

@@ -38,7 +38,7 @@ AudioDecoder* AudioMixer::acquire(const MediaInfo& m, int64_t srcPos) {
     return best->dec.get();
 }
 
-void AudioMixer::mix(const ProjectData& p, int64_t pos, int frames, float* out) {
+void AudioMixer::mix(const ProjectData& p, int64_t pos, int frames, float* out, StereoPeak* peak) {
     ++m_stamp;
     std::memset(out, 0, sizeof(float) * size_t(frames) * 2);
     bool anySolo = false;
@@ -81,6 +81,11 @@ void AudioMixer::mix(const ProjectData& p, int64_t pos, int frames, float* out) 
                 dst[i * 2 + 1] += m_tmp[size_t(i) * 2 + 1] * g;
             }
         }
+    }
+    if (peak) {
+        // Measure the mix before the existing clamp can hide an overload.
+        for (int i = 0; i < frames; ++i)
+            peak->include({std::abs(out[i * 2]), std::abs(out[i * 2 + 1])});
     }
     for (int i = 0; i < frames * 2; ++i) out[i] = std::clamp(out[i], -1.0f, 1.0f);
 }

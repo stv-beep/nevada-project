@@ -15,6 +15,11 @@ class TimelineWidget : public QWidget {
     int headerId=0, dropIndex=-1, dragY=0;
     QTimer trackScroll;
     void positionTrack(int y);
+    void editTrackVolume(int id);
+    int volumeTrackId = 0;
+    int volumeGrabOffset = 0;
+    std::optional<double> draggedVolumeDb;
+    void dragTrackVolume(int x);
     void contextMenuEvent(QContextMenuEvent*) override;
     bool panning=false;
     int initialScroll=0;

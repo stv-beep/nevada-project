@@ -3,12 +3,15 @@
 #include <mmsystem.h>
 #include <vector>
 #include <algorithm>
+#include <array>
+#include <utility>
 
 static const int kBuffers = 6;
 static const int kFrames = 1024;
 
 bool AudioOutput::start(int sampleRate, FillFn fill) {
     stop();
+    takePeak();
     m_rate = sampleRate;
     m_fill = std::move(fill);
     WAVEFORMATEX wf = {};
@@ -41,11 +44,17 @@ void AudioOutput::stop() {
     m_event = nullptr;
 }
 
+StereoPeak AudioOutput::takePeak() {
+    std::lock_guard<std::mutex> lock(m_peakMutex);
+    return std::exchange(m_peak, StereoPeak{});
+}
+
 void AudioOutput::loop() {
     HWAVEOUT wo = HWAVEOUT(m_wave);
     std::vector<std::vector<int16_t>> data(kBuffers, std::vector<int16_t>(kFrames * 2));
     std::vector<WAVEHDR> hdr(kBuffers);
     std::vector<float> mixbuf(kFrames * 2);
+    std::array<StereoPeak, kBuffers> peaks;
     for (int i = 0; i < kBuffers; ++i) {
         hdr[i] = {};
         hdr[i].lpData = reinterpret_cast<LPSTR>(data[i].data());
@@ -55,14 +64,24 @@ void AudioOutput::loop() {
     }
     while (m_running) {
         bool wrote = false;
+        StereoPeak played;
         for (int i = 0; i < kBuffers && m_running; ++i) {
             if (!(hdr[i].dwFlags & WHDR_DONE)) continue;
-            m_fill(mixbuf.data(), kFrames);
+            played.include(peaks[i]);
+            peaks[i] = m_fill(mixbuf.data(), kFrames);
             for (int s = 0; s < kFrames * 2; ++s)
                 data[i][s] = int16_t(std::clamp(mixbuf[s], -1.0f, 1.0f) * 32767.0f);
             hdr[i].dwFlags &= ~WHDR_DONE;
-            waveOutWrite(wo, &hdr[i], sizeof(WAVEHDR));
+            if (waveOutWrite(wo, &hdr[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+                peaks[i] = {};
+                hdr[i].dwFlags |= WHDR_DONE;
+                continue;
+            }
             wrote = true;
+        }
+        if (played.left > 0 || played.right > 0) {
+            std::lock_guard<std::mutex> lock(m_peakMutex);
+            m_peak.include(played);
         }
         if (!wrote) WaitForSingleObject(HANDLE(m_event), 50);
     }

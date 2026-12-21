@@ -11,6 +11,9 @@
 namespace {
 constexpr int gainTop=27, gainRange=42;
 constexpr int playheadHitRadius=7;
+const QRect trackVolumeBox(83, 34, 86, 39);
+constexpr int trackVolumeLeft = 89, trackVolumeRight = 163;
+constexpr int trackVolumeY = 60;
 int gainY(double gain){
     return gainTop+qRound((1.-std::clamp(gain,0.,1.))*gainRange);
 }
@@ -18,6 +21,20 @@ QString gainLabel(bool video,double gain){
     if(video) return QString(Ui::text("Opacidad %1 %")).arg(gain*100,0,'f',1);
     if(gain<=0) return Ui::text("Silencio");
     return QString(Ui::text("Volumen %1 % (%2 dB)")).arg(gain*100,0,'f',1).arg(20*std::log10(gain),0,'f',1);
+}
+double trackVolumeDb(double level) {
+    return level > 0 ? 20 * std::log10(level) : -INFINITY;
+}
+QString trackVolumeLabel(double db) {
+    if (!std::isfinite(db)) return QStringLiteral("−∞ dB");
+    const auto value = QLocale().toString(db, 'f', 1);
+    return (db >= 0.05 ? QStringLiteral("+") : QString()) + value + " dB";
+}
+int trackVolumePosition(double db) {
+    constexpr double low = Document::minTrackVolumeDb;
+    constexpr double high = Document::maxTrackVolumeDb;
+    const double fraction = (std::clamp(db, low, high) - low) / (high - low);
+    return trackVolumeLeft + qRound(fraction * (trackVolumeRight - trackVolumeLeft));
 }
 }
 
@@ -130,6 +147,18 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
             QRect box(12+35*k,y+37,30,25);
             p.fillRect(box,(k?tr.solo:tr.mute)?Theme::accent():Theme::panel());
             p.drawText(box,Qt::AlignCenter,k?"S":"M");
+        }
+        if (!video) {
+            const double db = tr.id == volumeTrackId && draggedVolumeDb ? *draggedVolumeDb : trackVolumeDb(tr.level);
+            const int thumb = trackVolumePosition(db);
+            const int unity = trackVolumePosition(0);
+            p.drawText(QRect(trackVolumeBox.x(), y + 34, trackVolumeBox.width(), 17),
+                       Qt::AlignCenter, trackVolumeLabel(db));
+            p.fillRect(trackVolumeLeft, y + trackVolumeY - 2, trackVolumeRight - trackVolumeLeft + 1, 4, Theme::ruler());
+            p.fillRect(trackVolumeLeft, y + trackVolumeY - 2, thumb - trackVolumeLeft + 1, 4, color.lighter(155));
+            p.fillRect(unity, y + trackVolumeY + 3, 1, 5, Theme::textDim());
+            p.fillRect(thumb - 3, y + trackVolumeY - 5, 7, 11,
+                       tr.id == volumeTrackId ? Theme::eventSelected() : Theme::text());
         }
         p.fillRect(head,y,width()-head,row-2,video?Theme::trackVideo():Theme::trackAudio());
         p.save();
@@ -321,8 +350,29 @@ Event* TimelineWidget::gainAt(QPoint point){
     return std::abs((point.y()-ruler)%row-gainY(ev->gain))<=3?ev:nullptr;
 }
 
+void TimelineWidget::editTrackVolume(int id) {
+    const auto* track = d.data.findTrack(id);
+    if (!track || track->type != TrackType::Audio) return;
+    using D = Document;
+    const double db = trackVolumeDb(track->level);
+    const double initial = std::clamp(std::round(db * 10) / 10, D::minTrackVolumeDb, D::maxTrackVolumeDb);
+    bool ok = false;
+    const double value = QInputDialog::getDouble(this, Ui::text("Volumen de pista") + " · " + track->name,
+        Ui::text("Volumen (dB)"), initial, D::minTrackVolumeDb, D::maxTrackVolumeDb, 1, &ok);
+    if (ok && value != initial) d.setTrackVolumeDb(id, value);
+}
+
+void TimelineWidget::dragTrackVolume(int x) {
+    constexpr double low = Document::minTrackVolumeDb;
+    constexpr double high = Document::maxTrackVolumeDb;
+    const int position = std::clamp(x - volumeGrabOffset, trackVolumeLeft, trackVolumeRight);
+    const double fraction = double(position - trackVolumeLeft) / (trackVolumeRight - trackVolumeLeft);
+    draggedVolumeDb = position == trackVolumePosition(0) ? 0.0 : std::round((low + fraction * (high - low)) * 2) / 2;
+    update();
+}
+
 void TimelineWidget::mousePressEvent(QMouseEvent* e){
-    if(gainDrag) return;
+    if(gainDrag || volumeTrackId) return;
     zoomTimer.stop();
     if(e->button()==Qt::MiddleButton){
         panning=true;
@@ -349,6 +399,16 @@ void TimelineWidget::mousePressEvent(QMouseEvent* e){
     if(tr) d.selectedTrackId=tr->id;
     if(e->x()<head){
         headerId=tr?tr->id:0;
+        if (tr && tr->type == TrackType::Audio &&
+            trackVolumeBox.contains(e->x(), (e->y() - ruler) % row)) {
+            headerId = 0;
+            volumeTrackId = tr->id;
+            const int offset = e->x() - trackVolumePosition(trackVolumeDb(tr->level));
+            volumeGrabOffset = std::abs(offset) <= 5 ? offset : 0;
+            if (std::abs(offset) > 5) dragTrackVolume(e->x());
+            setCursor(Qt::SizeHorCursor);
+            return;
+        }
         if(tr && (e->y()-ruler)%row>=37 && (e->y()-ruler)%row<62){
             int px=e->x()-12;
             if(px>=0 && px<65 && px%35<30){
@@ -402,6 +462,11 @@ void TimelineWidget::mousePressEvent(QMouseEvent* e){
 }
 
 void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
+    if (volumeTrackId) {
+        if (e->buttons().testFlag(Qt::LeftButton) && (draggedVolumeDb || e->x() != origin.x()))
+            dragTrackVolume(e->x());
+        return;
+    }
     if(scrubbing){
         scrubPointer=e->x();
         if(scrubPointer<head || scrubPointer>=width()){
@@ -456,8 +521,13 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
             setToolTip(Ui::text("Arrastra el cursor · Mayús + arrastrar para seleccionar un intervalo"));
             return;
         }
-        if(e->x()<head && trackAt(e->y())){
+        if(auto track=trackAt(e->y()); e->x()<head && track){
             int y=(e->y()-ruler)%row;
+            if (track->type == TrackType::Audio && trackVolumeBox.contains(e->x(), y)) {
+                setCursor(Qt::SizeHorCursor);
+                setToolTip(Ui::text("Arrastra para ajustar el volumen de pista"));
+                return;
+            }
             bool button=y>=37 && y<62 && e->x()>=12 && e->x()<77;
             setCursor(button?Qt::PointingHandCursor:Qt::OpenHandCursor);
             setToolTip(button?(e->x()<45?Ui::text("Silenciar"):"Solo"):Ui::text("Arrastra para cambiar el orden · Clic derecho para ver opciones"));
@@ -500,6 +570,16 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
 
 void TimelineWidget::mouseReleaseEvent(QMouseEvent* e){
     unsetCursor();
+    if (volumeTrackId) {
+        if (e->button() != Qt::LeftButton) return;
+        if (draggedVolumeDb || e->x() != origin.x()) dragTrackVolume(e->x());
+        const int id = volumeTrackId;
+        volumeTrackId = 0;
+        if (draggedVolumeDb) d.setTrackVolumeDb(id, *draggedVolumeDb);
+        draggedVolumeDb.reset();
+        update();
+        return;
+    }
     if(scrubbing && e->button()==Qt::LeftButton){
         scrubScroll.stop();
         scrubTo(e->x());
@@ -575,7 +655,7 @@ void TimelineWidget::addTitle(Time at,int track){
 }
 
 void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
-    if(headerId || moving || drag || gainDrag || scrubbing) return;
+    if(headerId || moving || drag || gainDrag || volumeTrackId || scrubbing) return;
     pause();
     auto track=trackAt(e->y());
     int index=track?int(track-d.data.tracks.data()):-1;
@@ -644,6 +724,13 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
     if(track){
         menu.addSeparator();
         int id=track->id;
+        if (track->type == TrackType::Audio) {
+            auto volume = menu.addAction(Ui::text("Volumen de pista") + "…");
+            connect(volume, &QAction::triggered, this, [this, id] { editTrackVolume(id); });
+            auto resetVolume = menu.addAction(Ui::text("Restablecer volumen de pista"));
+            resetVolume->setEnabled(track->level != 1.0);
+            connect(resetVolume, &QAction::triggered, this, [this, id] { d.setTrackVolumeDb(id, 0); });
+        }
         auto rename=menu.addAction(Ui::text("Renombrar pista…"));
         connect(rename,&QAction::triggered,this,[this,id]{
             auto t=d.data.findTrack(id);
@@ -714,6 +801,8 @@ void TimelineWidget::setRenderPosition(std::optional<Time> position){
 
 void TimelineWidget::resetView(){
     zoomTimer.stop();
+    volumeTrackId = 0;
+    draggedVolumeDb.reset();
     scroll=0;
     top=0;
     follow();
@@ -725,6 +814,7 @@ void TimelineWidget::follow(){
     update();
 }
 void TimelineWidget::wheelEvent(QWheelEvent* e){
+    if (volumeTrackId) return;
     int dy=e->angleDelta().y(), dx=e->angleDelta().x();
     if(dx || (e->modifiers()&Qt::ShiftModifier)){
         int pixels=e->pixelDelta().x();

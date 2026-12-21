@@ -49,6 +49,8 @@ public:
     std::vector<Event> edgePreview(int id, Edge edge, Time target);
     void editEdge(int id, Edge edge, Time target);
     void setEventGain(int id, double gain);
+    static constexpr double minTrackVolumeDb = -60.0, maxTrackVolumeDb = 24.0;
+    void setTrackVolumeDb(int id, double db);
     void copyClipColor(int id);
     void pasteClipColor(int id);
     bool hasCopiedClipColor() const { return m_copiedColor.has_value(); }

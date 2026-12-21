@@ -3,6 +3,7 @@
 #include "ui/ClipColorEditor.h"
 #include "RenderUsage.h"
 #include "MediaPoolWidget.h"
+#include "ui/MasterMeter.h"
 #include "PreviewWidget.h"
 #include "TimelineWidget.h"
 #include "media/MediaProbe.h"
@@ -41,7 +42,14 @@ MainWindow::MainWindow(bool offerRecovery):
     auto hint=new QLabel(Ui::text("Arrastra archivos aquí   ·   Doble clic para insertar en el cursor"));
     hint->setStyleSheet("padding:8px; color:#bdbdbd");
     media->addWidget(hint);
-    auto monitor=panel(Ui::text("Vista previa"),preview);
+    auto previewPane = new QWidget;
+    auto previewRow = new QHBoxLayout(previewPane);
+    previewRow->setContentsMargins(0, 0, 0, 0);
+    previewRow->setSpacing(1);
+    previewRow->addWidget(preview, 1);
+    masterMeter = new MasterMeter;
+    previewRow->addWidget(masterMeter);
+    auto monitor=panel(Ui::text("Vista previa"),previewPane);
     auto controls=new QHBoxLayout;
     controls->setContentsMargins(6,2,6,2);
     canvas=new QComboBox;
@@ -130,6 +138,7 @@ MainWindow::MainWindow(bool offerRecovery):
     action(file,Ui::text("Nuevo"),"Ctrl+N",[this]{
         if(!confirmClose()) return;
         clearBackup();
+        masterMeter->reset();
         d.resetNew();
         d.commit();
         timeline->follow();
@@ -299,6 +308,7 @@ MainWindow::MainWindow(bool offerRecovery):
     timer=new QTimer(this);
     connect(timer,&QTimer::timeout,this,[this]{
         if(!player.isPlaying()) return;
+        masterMeter->showPeak(player.takeAudioPeak());
         if(fpsClock.elapsed()>=1000){
             auto elapsed=fpsClock.restart();
             double rate=preview->takePaintedFrames()*1000./std::max<qint64>(1,elapsed);
@@ -351,6 +361,7 @@ void MainWindow::stop(bool rewind){
     fpsLabel->setText("— fps");
     proxies.progress();
     player.stop();
+    masterMeter->stop(player.takeAudioPeak());
     Time position=d.snap(player.position());
     updatePreview();
     d.setCursor(rewind?playStart:position);
@@ -505,6 +516,7 @@ void MainWindow::loadProject(QString path,bool recovery){
     file.close();
     if(path!=recoveryFile) clearBackup();
     pool->clearMedia();
+    masterMeter->reset();
     d.resetNew();
     d.data=std::move(data);
     if(recovery){
@@ -532,6 +544,35 @@ bool MainWindow::verifySession(){
     const bool english=QCoreApplication::arguments().value(4)=="en";
     if((Ui::activeLanguage()==Ui::Language::English)!=english ||
        menuBar()->actions().front()->text()!=(english?"&File":"&Archivo")) return false;
+    auto* clipLight = masterMeter->findChild<QPushButton*>("masterClip");
+    if (!clipLight || clipLight->isEnabled() ||
+        masterMeter->accessibleName() != (english ? "Stereo master meter" : "Medidor maestro estéreo"))
+        return false;
+    const auto silentMeter = masterMeter->grab().toImage();
+    masterMeter->showPeak({0.6f, 1.0f});
+    if (clipLight->isEnabled() || masterMeter->grab().toImage() == silentMeter) return false;
+    masterMeter->showPeak({0.6f, 1.1f});
+    masterMeter->stop({});
+    if (!clipLight->isEnabled()) return false;
+    clipLight->click();
+    if (clipLight->isEnabled()) return false;
+    constexpr QPoint volumeThumb(142, 178);
+    constexpr QPoint boostedThumb(147, 178);
+    const auto volumeBefore = d.data.toJson();
+    auto volumeEvent = [this](QEvent::Type type, QPoint at, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, at, button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(timeline, &event);
+    };
+    volumeEvent(QEvent::MouseButtonPress, volumeThumb, Qt::LeftButton, Qt::LeftButton);
+    volumeEvent(QEvent::MouseButtonRelease, volumeThumb, Qt::LeftButton, Qt::NoButton);
+    if (volumeBefore != d.data.toJson()) return false;
+    volumeEvent(QEvent::MouseButtonPress, volumeThumb, Qt::LeftButton, Qt::LeftButton);
+    volumeEvent(QEvent::MouseMove, boostedThumb, Qt::NoButton, Qt::LeftButton);
+    if (volumeBefore != d.data.toJson()) return false;
+    volumeEvent(QEvent::MouseButtonRelease, boostedThumb, Qt::LeftButton, Qt::NoButton);
+    if (std::abs(d.data.tracks[1].level - std::pow(10.0, 0.3)) > 0.0001) return false;
+    d.undoEdit();
+    if (volumeBefore != d.data.toJson()) return false;
     auto snapshot=d.data;
     proxies.apply(snapshot);
     if(snapshot.media.front().proxyPath.isEmpty() || !d.data.media.front().proxyPath.isEmpty()) return false;
