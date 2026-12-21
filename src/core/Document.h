@@ -60,7 +60,10 @@ public:
     void groupSelected();                 // G
     bool ungroupSelected();               // U
     void moveSelectedBy(Time delta, int from=0, int to=0);      // numpad 4/6
-    void addMarker();                     // M
+    void addMarker(QString name = {});    // M
+    void renameMarker(int index, QString name);
+    void deleteMarker(int index);
+    std::optional<Time> adjacentMarker(bool forward) const;
     void copySelected();                  // Ctrl+C
     void cutSelected();                   // Ctrl+X
     void paste();                         // Ctrl+V

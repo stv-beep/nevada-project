@@ -7,6 +7,7 @@
 class QLabel;
 class QComboBox;
 class QCheckBox;
+class QDockWidget;
 class MediaPoolWidget;
 class MasterMeter;
 class PreviewWidget;
@@ -40,6 +41,8 @@ class MainWindow : public QMainWindow {
     bool confirmClose();
     void open();
     void render();
+    QDockWidget* createMarkerPanel();
+    void goToMarker(Time at);
     void closeEvent(QCloseEvent*) override;
 public:
     explicit MainWindow(bool offerRecovery=true);

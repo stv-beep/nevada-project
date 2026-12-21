@@ -4,7 +4,7 @@
 
 <img src="assets/logo.svg" alt="Nevada Video Editor" width="440">
 
-**Versión 0.8.2 · Windows x64 · En desarrollo**
+**Versión 0.8.3 · Windows x64 · En desarrollo**
 
 Descarga la versión portátil para Windows desde [GitHub Releases](https://github.com/stv-beep/nevada-project/releases). Extrae todo el ZIP en una carpeta en la que puedas escribir y ejecuta `Nevada.exe`.
 
@@ -16,9 +16,15 @@ Los recursos gráficos del proyecto incluyen un [logo horizontal con fondo trans
 
 ![Nevada 0.4.1 con miniaturas continuas, audio enlazado y controles de pista](docs/nevada-0.4.1.png)
 
+## Preajustes de exportación y marcadores
+
+Configura el cuadro de exportación y elige **Guardar preajuste…** para reutilizar esos ajustes en otros proyectos. El preajuste guarda el formato, el encuadre, el codificador, la tasa de bits, el perfil de calidad y las opciones de audio y decodificación. El destino y la selección de tiempo se eligen en cada exportación. Si el codificador guardado no está disponible, elige uno disponible antes de exportar.
+
+Abre **Insertar → Marcadores** para añadir, renombrar y eliminar marcadores. Pulsa **M** para añadir un marcador numerado en el cursor. Haz doble clic en un marcador del panel para saltar a él, o usa **Ctrl + Mayús + Izquierda / Derecha** para ir al anterior o al siguiente. Los marcadores se guardan en el proyecto.
+
 ## Medidor maestro estéreo
 
-La compilación del código fuente actual muestra los picos del canal izquierdo y derecho en dBFS junto a la vista previa durante la reproducción a velocidad normal. **CLIP** se enciende cuando la mezcla supera 0 dBFS y sigue encendido al detenerla. Después de ajustar el volumen de los clips o las pistas, haz clic en **CLIP** para borrar el aviso y reproduce el tramo otra vez.
+Nevada muestra los picos del canal izquierdo y derecho en dBFS junto a la vista previa durante la reproducción a velocidad normal. **CLIP** se enciende cuando la mezcla supera 0 dBFS y sigue encendido al detenerla. Después de ajustar el volumen de los clips o las pistas, haz clic en **CLIP** para borrar el aviso y reproduce el tramo otra vez.
 
 Arrastra la barra de volumen junto a **M** y **S** en una pista de audio para ajustar su nivel de −60 a +24 dB. **0 dB** conserva el nivel original y un valor positivo sube todos los clips de la pista. Haz clic derecho en la cabecera y elige **Volumen de pista…** para introducir un valor exacto o **Restablecer volumen de pista** para volver a 0 dB.
 

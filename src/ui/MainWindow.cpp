@@ -196,6 +196,14 @@ MainWindow::MainWindow(bool offerRecovery):
     audio->setIconText("+ Audio");
     toolbar->addSeparator();
     action(insert,Ui::text("Marcador"),"M",[this]{d.addMarker();},toolbar);
+    auto* markers = createMarkerPanel();
+    insert->addAction(markers->toggleViewAction());
+    action(nav, Ui::text("Marcador anterior"), "Ctrl+Shift+Left", [this] {
+        if (const auto at = d.adjacentMarker(false)) goToMarker(*at);
+    });
+    action(nav, Ui::text("Marcador siguiente"), "Ctrl+Shift+Right", [this] {
+        if (const auto at = d.adjacentMarker(true)) goToMarker(*at);
+    });
     toolbar->addSeparator();
     auto toggle=[&](QString name,QString key,bool& flag){
         auto a=action(options,name,key,[&flag]{flag=!flag;},toolbar);
@@ -608,14 +616,84 @@ bool MainWindow::verifySession(){
             fit->setCurrentIndex(0);
             format->setCurrentIndex(format->currentIndex()+1);
             verified=verified && fit->currentIndex()==0;
+            auto* bitrate = dialog->findChild<QSpinBox*>("renderBitrate");
+            auto* saved = dialog->findChild<QComboBox*>("savedExportPresets");
+            bitrate->setValue(37);
+            QTimer::singleShot(0, dialog, [] {
+                if (auto* name = qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) {
+                    name->setTextValue("Smoke Shorts");
+                    name->accept();
+                }
+            });
+            dialog->findChild<QPushButton*>("saveExportPreset")->click();
+            verified = verified && saved->currentText() == "Smoke Shorts";
             format->setCurrentIndex(format->count()-1);
             verified=verified && !dialog->findChild<QSpinBox*>()->isEnabled();
         }
         dialog->reject();
     });
     render();
+    const QString presetKey = "export/presets";
+    QSettings testSettings(storage + "/settings.ini", QSettings::IniFormat);
+    auto testProfiles = testSettings.value(presetKey).toList();
+    if (testProfiles.size() != 1) return false;
+    auto unavailable = testProfiles.front().toMap();
+    unavailable["name"] = "Smoke Unavailable";
+    unavailable["encoder"] = "missing_test_encoder";
+    testProfiles.append(unavailable);
+    testSettings.setValue(presetKey, testProfiles);
+    testSettings.sync();
+    QTimer::singleShot(0, this, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto* saved = dialog->findChild<QComboBox*>("savedExportPresets");
+        const int missing = saved->findText("Smoke Unavailable");
+        if (missing > 0) {
+            saved->setCurrentIndex(missing);
+            saved->activated(missing);
+        }
+        auto* destination = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save);
+        verified = verified && missing > 0 && !destination->isEnabled();
+        const int row = saved->findText("Smoke Shorts");
+        verified = verified && row > 0;
+        if (row > 0) {
+            saved->setCurrentIndex(row);
+            saved->activated(row);
+            const int index = dialog->findChild<QComboBox*>("renderPreset")->currentIndex();
+            verified = verified && destination->isEnabled() && outputPresets()[index].fps == 30 &&
+                       dialog->findChild<QSpinBox*>("renderBitrate")->value() == 37 &&
+                       dialog->findChild<QComboBox*>("renderFit")->currentIndex() == 0;
+            QTimer::singleShot(0, dialog, [] {
+                if (auto* confirm = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                    confirm->button(QMessageBox::Yes)->click();
+            });
+            dialog->findChild<QPushButton*>("deleteExportPreset")->click();
+            verified = verified && saved->findText("Smoke Shorts") < 0;
+        }
+        dialog->reject();
+    });
+    render();
+    testSettings.remove(presetKey);
+    testSettings.sync();
     d.undoEdit();
     if(!verified || before!=d.data.toJson()) return false;
+    auto* markerList = findChild<QDockWidget*>("markerPanel")->findChild<QTreeWidget*>();
+    const int originalMarkers = markerList->topLevelItemCount();
+    d.setCursor(200000);
+    d.addMarker("Intro");
+    d.setCursor(800000);
+    d.addMarker("Solo");
+    if (markerList->topLevelItemCount() != originalMarkers + 2 || d.adjacentMarker(false) != cursor) return false;
+    d.renameMarker(0, "Opening");
+    const auto markerProject = ProjectData::fromJson(d.data.toJson());
+    if (markerProject.markers.front().name != "Opening" || markerList->topLevelItem(0)->text(0) != "Opening") return false;
+    markerList->itemActivated(markerList->topLevelItem(0), 0);
+    if (d.cursor != 200000 || d.adjacentMarker(true) != cursor) return false;
+    d.deleteMarker(0);
+    if (markerList->topLevelItemCount() != originalMarkers + 1) return false;
+    for (int i = 0; i < 4; ++i) d.undoEdit();
+    d.setCursor(cursor);
+    if (before != d.data.toJson() || markerList->topLevelItemCount() != originalMarkers) return false;
     const int clipId = d.data.tracks.front().events.front().id;
     verified = false;
     QTimer::singleShot(0, this, [&] {
@@ -647,6 +725,82 @@ bool MainWindow::verifySession(){
     return Ui::preferredLanguage()!=Ui::activeLanguage();
 }
 
+void MainWindow::goToMarker(Time at) {
+    stop();
+    d.setCursor(at);
+    timeline->follow();
+}
+
+QDockWidget* MainWindow::createMarkerPanel() {
+    auto* dock = new QDockWidget(Ui::text("Marcadores"), this);
+    dock->setObjectName("markerPanel");
+    auto* body = new QWidget;
+    auto* layout = new QVBoxLayout(body);
+    auto* markers = new QTreeWidget;
+    markers->setRootIsDecorated(false);
+    markers->setHeaderLabels({Ui::text("Nombre"), Ui::text("Tiempo")});
+    markers->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    markers->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    layout->addWidget(markers);
+    auto* buttons = new QHBoxLayout;
+    layout->addLayout(buttons);
+    auto* add = new QPushButton(Ui::text("Añadir…"));
+    auto* rename = new QPushButton(Ui::text("Renombrar…"));
+    auto* remove = new QPushButton(Ui::text("Eliminar"));
+    for (auto* button : {add, rename, remove}) buttons->addWidget(button);
+    auto selection = [markers] { return markers->indexOfTopLevelItem(markers->currentItem()); };
+    auto updateButtons = [=] {
+        rename->setEnabled(selection() >= 0);
+        remove->setEnabled(selection() >= 0);
+    };
+    auto refreshMarkers = [this, markers, selection, updateButtons] {
+        const bool sameSize = markers->topLevelItemCount() == int(d.data.markers.size());
+        int index = 0;
+        if (sameSize && std::all_of(d.data.markers.begin(), d.data.markers.end(), [&](const Marker& marker) {
+            const auto* item = markers->topLevelItem(index++);
+            return item->text(0) == marker.name && item->text(1) == formatTimecode(marker.time, d.data.fps);
+        })) {
+            updateButtons();
+            return;
+        }
+        const QSignalBlocker block(markers);
+        const int row = selection();
+        markers->clear();
+        for (const auto& marker : d.data.markers)
+            new QTreeWidgetItem(markers, {marker.name, formatTimecode(marker.time, d.data.fps)});
+        if (row >= 0 && markers->topLevelItemCount())
+            markers->setCurrentItem(markers->topLevelItem(std::min(row, markers->topLevelItemCount() - 1)));
+        updateButtons();
+    };
+    connect(&d, &Document::changed, dock, refreshMarkers);
+    connect(markers, &QTreeWidget::itemSelectionChanged, dock, updateButtons);
+    connect(markers, &QTreeWidget::itemActivated, dock, [this, markers](QTreeWidgetItem* item) {
+        const int index = markers->indexOfTopLevelItem(item);
+        if (index >= 0 && index < int(d.data.markers.size())) goToMarker(d.data.markers[index].time);
+    });
+    connect(add, &QPushButton::clicked, dock, [this] {
+        stop();
+        bool ok = false;
+        const auto name = QInputDialog::getText(this, Ui::text("Añadir marcador"), Ui::text("Nombre"),
+            QLineEdit::Normal, {}, &ok);
+        if (ok) d.addMarker(name);
+    });
+    connect(rename, &QPushButton::clicked, dock, [this, selection] {
+        const int index = selection();
+        if (index < 0 || index >= int(d.data.markers.size())) return;
+        bool ok = false;
+        const auto name = QInputDialog::getText(this, Ui::text("Renombrar marcador"), Ui::text("Nombre"),
+            QLineEdit::Normal, d.data.markers[index].name, &ok);
+        if (ok) d.renameMarker(index, name);
+    });
+    connect(remove, &QPushButton::clicked, dock, [this, selection] { d.deleteMarker(selection()); });
+    dock->setWidget(body);
+    addDockWidget(Qt::RightDockWidgetArea, dock);
+    dock->hide();
+    refreshMarkers();
+    return dock;
+}
+
 void MainWindow::render(){
     stop(false);
     if(!d.data.duration()){
@@ -658,6 +812,7 @@ void MainWindow::render(){
     QFormLayout form(&dialog);
     QComboBox format,encoder,fit;
     format.setObjectName("renderPreset");
+    encoder.setObjectName("renderEncoder");
     const auto& presets=outputPresets();
     int preferred=-1;
     auto matches=[&](const OutputPreset& p){
@@ -685,6 +840,7 @@ void MainWindow::render(){
     bitrate.setRange(1,500);
     bitrate.setValue(80);
     bitrate.setSuffix(" Mb/s");
+    bitrate.setObjectName("renderBitrate");
     QCheckBox region(Ui::text("Solo la selección de tiempo")),audio(Ui::text("Audio AAC estéreo")),hardware(Ui::text("Decodificación por hardware"));
     region.setEnabled(d.hasLoop());
     audio.setChecked(true);
@@ -697,6 +853,57 @@ void MainWindow::render(){
     caption.setAlignment(Qt::AlignCenter);
     form.addRow(&sample);
     form.addRow(&caption);
+    QComboBox saved;
+    saved.setObjectName("savedExportPresets");
+    QPushButton savePreset(Ui::text("Guardar preajuste…")), deletePreset(Ui::text("Eliminar"));
+    savePreset.setObjectName("saveExportPreset");
+    deletePreset.setObjectName("deleteExportPreset");
+    savePreset.setAutoDefault(false);
+    deletePreset.setAutoDefault(false);
+    auto* presetControls = new QHBoxLayout;
+    presetControls->addWidget(&saved, 1);
+    presetControls->addWidget(&savePreset);
+    presetControls->addWidget(&deletePreset);
+    form.addRow(presetControls);
+    saved.setAccessibleName(Ui::text("Preajustes de exportación"));
+    const QString settingsPath = storage + "/settings.ini";
+    const QString profileKey = "export/presets";
+    QVariantList savedProfiles = QSettings(settingsPath, QSettings::IniFormat).value(profileKey).toList();
+    auto showSavedProfiles = [&](int row = 0) {
+        saved.clear();
+        saved.addItem(Ui::text("Ajustes actuales"));
+        for (const auto& entry : savedProfiles) saved.addItem(entry.toMap().value("name").toString());
+        saved.setCurrentIndex(row);
+        deletePreset.setEnabled(row > 0);
+    };
+    auto storeSavedProfiles = [&](const QVariantList& profiles) {
+        QLockFile lock(storage + "/export-presets.lock");
+        if (!lock.tryLock(250)) {
+            QMessageBox::warning(&dialog, Ui::text("Preajustes de exportación"), Ui::text("No se pudieron guardar los preajustes."));
+            return false;
+        }
+        QSettings settings(settingsPath, QSettings::IniFormat);
+        const auto currentProfiles = settings.value(profileKey).toList();
+        if (currentProfiles != savedProfiles) {
+            savedProfiles = currentProfiles;
+            showSavedProfiles();
+            lock.unlock();
+            QMessageBox::information(&dialog, Ui::text("Preajustes de exportación"),
+                Ui::text("Los preajustes cambiaron en otra ventana. Revisa la lista actualizada."));
+            return false;
+        }
+        if (profiles.isEmpty()) settings.remove(profileKey);
+        else settings.setValue(profileKey, profiles);
+        settings.sync();
+        if (settings.status() == QSettings::NoError) {
+            savedProfiles = profiles;
+            return true;
+        }
+        lock.unlock();
+        QMessageBox::warning(&dialog, Ui::text("Preajustes de exportación"), Ui::text("No se pudieron guardar los preajustes."));
+        return false;
+    };
+    showSavedProfiles();
     form.addRow(Ui::text("Formato"),&format);
     form.addRow(Ui::text("Encuadre"),&fit);
     form.addRow(Ui::text("Codificador"),&encoder);
@@ -711,22 +918,33 @@ void MainWindow::render(){
     form.addRow(&buttons);
     const Time current=std::clamp<Time>(d.cursor,0,std::max<Time>(0,d.data.duration()-d.frameTime()));
     auto snapshot=std::make_shared<ProjectData>(d.data);
+    QString unavailableEncoder;
+    auto updateAvailability = [&] {
+        const auto& p = presets[format.currentIndex()];
+        const bool canExport = p.still() || encoder.currentIndex() >= 0;
+        buttons.button(QDialogButtonBox::Save)->setEnabled(canExport);
+        savePreset.setEnabled(canExport);
+        QString message = (p.still() ? Ui::text("Portada del fotograma ") : Ui::text("Encuadre en "))
+            + formatTimecode(current, d.data.fps);
+        if (!canExport)
+            message = unavailableEncoder.isEmpty() ? Ui::text("No se detectó un codificador de vídeo.")
+                : Ui::text("Codificador no disponible: ") + unavailableEncoder + "\n" + Ui::text("Elige otro codificador.");
+        caption.setText(message);
+    };
     auto showSample=[&]{
         const auto& p=presets[format.currentIndex()];
         snapshot->fillFrame=fit.currentIndex()!=0;
         auto size=QSize(p.width,p.height).scaled(384,224,Qt::KeepAspectRatio);
         Compositor previewFrame(true);
         sample.setPixmap(QPixmap::fromImage(previewFrame.compose(*snapshot,current,size.width()&~1,size.height()&~1)));
-        caption.setText(!p.still() && !encoder.count()?Ui::text("No se detectó un codificador de vídeo."):
-            (p.still()?Ui::text("Portada del fotograma "):Ui::text("Encuadre en "))+formatTimecode(current,d.data.fps));
     };
     const OutputPreset* previous=nullptr;
-    auto updateFormat=[&]{
+    auto updateFormat=[&](bool useDefaults){
         const auto& p=presets[format.currentIndex()];
-        if(!previous || previous->width*p.height!=previous->height*p.width)
+        if(useDefaults && (!previous || previous->width*p.height!=previous->height*p.width))
             fit.setCurrentIndex(matches(p)?int(d.data.fillFrame):int(p.width<=p.height));
         previous=&p;
-        if(!p.still()) bitrate.setValue(p.bitrate);
+        if(useDefaults && !p.still()) bitrate.setValue(p.bitrate);
         encoder.setEnabled(!p.still());
         bitrate.setEnabled(!p.still());
         speed.setEnabled(!p.still());
@@ -734,12 +952,74 @@ void MainWindow::render(){
         audio.setEnabled(!p.still());
         hardware.setEnabled(!p.still());
         region.setEnabled(!p.still() && d.hasLoop());
-        buttons.button(QDialogButtonBox::Save)->setEnabled(p.still() || encoder.count());
+        updateAvailability();
         showSample();
     };
-    connect(&format,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,updateFormat);
+    connect(&format,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[&]{updateFormat(true);});
     connect(&fit,qOverload<int>(&QComboBox::activated),&dialog,showSample);
-    updateFormat();
+    connect(&encoder,qOverload<int>(&QComboBox::activated),&dialog,[&]{
+        unavailableEncoder.clear();
+        updateAvailability();
+    });
+    connect(&saved, qOverload<int>(&QComboBox::activated), &dialog, [&](int row) {
+        deletePreset.setEnabled(row > 0);
+        if (row <= 0) return;
+        const auto profile = savedProfiles.at(row - 1).toMap();
+        const auto preset = std::find_if(presets.begin(), presets.end(), [&](const OutputPreset& candidate) {
+            return candidate.width == profile.value("width").toInt() &&
+                   candidate.height == profile.value("height").toInt() && candidate.fps == profile.value("fps").toInt();
+        });
+        if (preset == presets.end()) {
+            QMessageBox::warning(&dialog, Ui::text("Preajustes de exportación"), Ui::text("El formato guardado ya no está disponible."));
+            return;
+        }
+        const QSignalBlocker block(format);
+        format.setCurrentIndex(int(preset - presets.begin()));
+        fit.setCurrentIndex(int(profile.value("fill").toBool()));
+        if (!preset->still()) {
+            const auto codec = profile.value("encoder").toString();
+            encoder.setCurrentIndex(encoder.findData(codec));
+            unavailableEncoder = encoder.currentIndex() < 0 ? codec : QString();
+            bitrate.setValue(profile.value("bitrate", preset->bitrate).toInt());
+            speed.setCurrentIndex(int(profile.value("fast").toBool()));
+            fastStart.setChecked(profile.value("fastStart", true).toBool());
+            audio.setChecked(profile.value("audio", true).toBool());
+            hardware.setChecked(profile.value("hardware", true).toBool());
+        }
+        updateFormat(false);
+    });
+    connect(&savePreset, &QPushButton::clicked, &dialog, [&] {
+        bool ok = false;
+        const auto initial = saved.currentIndex() > 0 ? saved.currentText() : QString();
+        const auto name = QInputDialog::getText(&dialog, Ui::text("Guardar preajuste…"), Ui::text("Nombre"),
+            QLineEdit::Normal, initial, &ok).trimmed().left(80);
+        if (!ok || name.isEmpty()) return;
+        const auto& preset = presets[format.currentIndex()];
+        const QVariantMap profile{{"name", name}, {"width", preset.width}, {"height", preset.height},
+            {"fps", preset.fps}, {"fill", fit.currentIndex() != 0}, {"encoder", encoder.currentData().toString()},
+            {"bitrate", bitrate.value()}, {"fast", speed.currentIndex() == 1}, {"fastStart", fastStart.isChecked()},
+            {"audio", audio.isChecked()}, {"hardware", hardware.isChecked()}};
+        auto updated = savedProfiles;
+        int index = 0;
+        while (index < updated.size() && updated[index].toMap().value("name").toString().compare(name, Qt::CaseInsensitive))
+            ++index;
+        if (index == updated.size()) updated.append(profile);
+        else {
+            if (QMessageBox::question(&dialog, Ui::text("Guardar preajuste…"), Ui::text("¿Reemplazar el preajuste %1?").arg(name))
+                != QMessageBox::Yes) return;
+            updated[index] = profile;
+        }
+        if (storeSavedProfiles(updated)) showSavedProfiles(index + 1);
+    });
+    connect(&deletePreset, &QPushButton::clicked, &dialog, [&] {
+        const int row = saved.currentIndex();
+        if (row <= 0 || QMessageBox::question(&dialog, Ui::text("Preajustes de exportación"),
+            Ui::text("¿Eliminar el preajuste %1?").arg(saved.currentText())) != QMessageBox::Yes) return;
+        auto updated = savedProfiles;
+        updated.removeAt(row - 1);
+        if (storeSavedProfiles(updated)) showSavedProfiles();
+    });
+    updateFormat(true);
     connect(&buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(!dialog.exec()) return;

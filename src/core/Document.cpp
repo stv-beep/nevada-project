@@ -517,17 +517,45 @@ void Document::moveSelectedBy(Time delta, int from, int to) {
     commit();
 }
 
-void Document::addMarker() {
-    checkpoint("Insert Marker");
+void Document::addMarker(QString name) {
+    checkpoint(Ui::text("Marcador"));
     Marker m;
     m.time = snap(cursor);
-    m.name = QString::number(data.markers.size() + 1);
+    name = name.trimmed();
+    m.name = name.isEmpty() ? QString::number(data.markers.size() + 1) : name.left(100);
     data.markers.push_back(m);
-    std::sort(data.markers.begin(), data.markers.end(),
+    std::stable_sort(data.markers.begin(), data.markers.end(),
               [](const Marker& a, const Marker& b) { return a.time < b.time; });
     commit();
 }
 
+void Document::renameMarker(int index, QString name) {
+    if (index < 0 || index >= int(data.markers.size())) return;
+    name = name.trimmed().left(100);
+    auto& marker = data.markers[index];
+    if (name.isEmpty() || marker.name == name) return;
+    checkpoint(Ui::text("Renombrar marcador"));
+    marker.name = name;
+    commit();
+}
+
+void Document::deleteMarker(int index) {
+    if (index < 0 || index >= int(data.markers.size())) return;
+    checkpoint(Ui::text("Eliminar marcador"));
+    data.markers.erase(data.markers.begin() + index);
+    commit();
+}
+
+std::optional<Time> Document::adjacentMarker(bool forward) const {
+    std::optional<Time> result;
+    for (const auto& marker : data.markers) {
+        const Time time = marker.time;
+        if (forward ? (time > cursor && (!result || time < *result))
+                    : (time < cursor && (!result || time > *result)))
+            result = time;
+    }
+    return result;
+}
 void Document::copySelected() {
     m_clipboard.clear();
     for (int i = 0; i < int(data.tracks.size()); ++i)

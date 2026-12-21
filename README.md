@@ -4,7 +4,7 @@
 
 <img src="assets/logo.svg" alt="Nevada Video Editor" width="440">
 
-**Version 0.8.2 · Windows x64 · Early development**
+**Version 0.8.3 · Windows x64 · Early development**
 
 Download the portable Windows build from [GitHub Releases](https://github.com/stv-beep/nevada-project/releases). Extract the entire ZIP into a writable folder and run `Nevada.exe`.
 
@@ -16,9 +16,15 @@ Project artwork is available as a [transparent horizontal logo](assets/logo.png)
 
 ![Nevada 0.4.1 showing a continuous strip of video thumbnails, linked audio and track handles](docs/nevada-0.4.1.png)
 
+## Saved export presets and timeline markers
+
+Configure the export dialog and choose **Save Preset…** to reuse those settings in other projects. Presets store the format, framing, encoder, bitrate, quality profile, and audio and decoding options. The destination and time selection are chosen for each export. If the saved encoder is unavailable, choose an available one before exporting.
+
+Open **Insert → Markers** to name, rename, and delete markers. Press **M** to add a numbered marker at the playhead. Double-click a marker in the panel to jump to it, or use **Ctrl + Shift + Left / Right** to go to the previous or next marker. Markers are saved with the project.
+
 ## Stereo master meter
 
-The current source build shows left and right master peaks in dBFS beside the preview while playing at normal speed. The **CLIP** indicator lights when the mix exceeds 0 dBFS and stays lit after playback stops. After adjusting the clip or track volume, click **CLIP** to clear it and play the section again.
+Nevada shows left and right master peaks in dBFS beside the preview while playing at normal speed. The **CLIP** indicator lights when the mix exceeds 0 dBFS and stays lit after playback stops. After adjusting the clip or track volume, click **CLIP** to clear it and play the section again.
 
 Drag the volume slider beside **M** and **S** on an audio track to adjust its level from −60 to +24 dB. **0 dB** keeps the original level and a positive value boosts all clips on the track. Right-click the track header for **Track Volume…**, which accepts an exact value, or **Reset Track Volume** to return to 0 dB.
 

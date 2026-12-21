@@ -287,11 +287,16 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
         p.setPen(QColor(255,255,255,20));
         p.drawLine(px,ruler,px,height());
     }
+    p.save();
+    p.setClipRect(head, 0, width() - head, height());
     p.setPen(Theme::marker());
     for(auto& m:d.data.markers){
-        p.drawLine(x(m.time),0,x(m.time),height());
-        p.drawText(x(m.time)+3,12,m.name);
+        const int px = x(m.time);
+        if (px < head || px >= width()) continue;
+        p.drawLine(px,0,px,height());
+        p.drawText(px+3,12,fontMetrics().elidedText(m.name, Qt::ElideRight, width() - px - 3));
     }
+    p.restore();
     p.setPen(QPen(Theme::cursor(),scrubbing?2:1));
     p.drawLine(x(d.cursor),0,x(d.cursor),height());
     const int playhead=x(d.cursor);
