@@ -317,13 +317,30 @@ int main(int argc,char** argv){
         auto editor=static_cast<TimelineWidget*>(timeline);
         editor->importFiles({args[2]},0,0);
         editor->zoom(10,180);
+        auto dragOn=[](QWidget* target,QPoint from,QPoint to,Qt::KeyboardModifiers modifiers){
+            QMouseEvent press(QEvent::MouseButtonPress,from,Qt::LeftButton,Qt::LeftButton,modifiers);
+            QMouseEvent move(QEvent::MouseMove,to,Qt::NoButton,Qt::LeftButton,modifiers);
+            QMouseEvent release(QEvent::MouseButtonRelease,to,Qt::LeftButton,Qt::NoButton,modifiers);
+            QApplication::sendEvent(target,&press);
+            QApplication::sendEvent(target,&move);
+            QApplication::sendEvent(target,&release);
+        };
+        Document scrubDoc;
+        TimelineWidget scrubWidget(scrubDoc);
+        scrubWidget.pause=[]{};
+        scrubWidget.resize(640,200);
+        scrubDoc.setLoop(0,kSecond);
+        dragOn(&scrubWidget,{190,10},{218,10},Qt::NoModifier);
+        if(scrubDoc.cursor!=kSecond/2 || scrubDoc.loopStart!=0 || scrubDoc.loopEnd!=kSecond) return 82;
+        // Grab the line inside a track, a few pixels off center.
+        dragOn(&scrubWidget,{221,85},{221,85},Qt::NoModifier);
+        if(scrubDoc.cursor!=kSecond/2) return 85;
+        dragOn(&scrubWidget,{221,85},{251,85},Qt::NoModifier);
+        if(scrubDoc.cursor!=900000 || scrubDoc.loopStart!=0 || scrubDoc.loopEnd!=kSecond) return 84;
+        dragOn(&scrubWidget,{195,10},{225,10},Qt::ShiftModifier);
+        if(scrubDoc.loopStart!=200000 || scrubDoc.loopEnd!=600000) return 83;
         auto drag=[&](QPoint from,QPoint to){
-            QMouseEvent press(QEvent::MouseButtonPress,from,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
-            QMouseEvent move(QEvent::MouseMove,to,Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
-            QMouseEvent release(QEvent::MouseButtonRelease,to,Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
-            QApplication::sendEvent(editor,&press);
-            QApplication::sendEvent(editor,&move);
-            QApplication::sendEvent(editor,&release);
+            dragOn(editor,from,to,Qt::NoModifier);
         };
         drag({181,85},{256,85});
         drag({260,48},{410,48});
@@ -393,8 +410,8 @@ int main(int argc,char** argv){
                 if(action->shortcut()==QKeySequence(key)){ action->trigger(); return true; }
             return false;
         };
-        drag({555,80},{555,80});
-        drag({555,163},{555,163});
+        drag({570,80},{570,80});
+        drag({585,163},{585,163});
         if(!triggerShortcut("U")) return 35;
         drag({555,163},{580,163});
         drag({350,67},{350,88});

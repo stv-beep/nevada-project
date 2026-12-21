@@ -149,6 +149,8 @@
   "Texto · ": "Text · ",
   "Silenciar": "Mute",
   "Arrastra para cambiar el orden · Clic derecho para ver opciones": "Drag to reorder · Right-click for options",
+  "Arrastra el cursor · Mayús + arrastrar para seleccionar un intervalo": "Drag the playhead · Shift + drag to select a time range",
+  "Arrastra para mover el cursor": "Drag to move the playhead",
   " · Arrastra arriba o abajo": " · Drag up or down",
   "Arrastra para ajustar el fundido": "Drag to adjust the fade",
   "Arrastra para recortar o recuperar material": "Drag to trim or restore footage",

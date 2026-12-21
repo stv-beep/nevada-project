@@ -9,6 +9,7 @@
 
 namespace {
 constexpr int gainTop=27, gainRange=42;
+constexpr int playheadHitRadius=7;
 int gainY(double gain){
     return gainTop+qRound((1.-std::clamp(gain,0.,1.))*gainRange);
 }
@@ -30,6 +31,21 @@ TimelineWidget::TimelineWidget(Document& doc):d(doc) {
             zoomTimer.stop();
             zoom(ratio,zoomAnchor);
         } else zoom(std::pow(ratio,0.42),zoomAnchor);
+    });
+    scrubScroll.setInterval(16);
+    connect(&scrubScroll,&QTimer::timeout,this,[this]{
+        if(!QApplication::mouseButtons().testFlag(Qt::LeftButton)){
+            scrubScroll.stop();
+            scrubbing=false;
+            unsetCursor();
+            return;
+        }
+        const int edge=std::clamp(scrubPointer,head,width()-1);
+        const int distance=scrubPointer-edge;
+        const int step=std::clamp(distance,-64,64)/4+(distance<0?-1:1);
+        scroll=std::max(0,scroll+step);
+        scrubTo(scrubPointer);
+        update();
     });
     trackScroll.setInterval(140);
     connect(&trackScroll,&QTimer::timeout,this,[this]{
@@ -60,6 +76,25 @@ Time TimelineWidget::timeAt(int px) const {
         if(std::abs(x(a)-px)<=6) return a;
     }
     return d.snap(t);
+}
+
+bool TimelineWidget::playheadHit(QPoint point) const {
+    const int px=x(d.cursor);
+    return px>=head && px<width() && point.x()>=head &&
+           std::abs(point.x()-px)<=playheadHitRadius;
+}
+
+void TimelineWidget::startScrub(int px, bool grab) {
+    scrubGrabOffset=grab?px-head+scroll-toSeconds(d.cursor)*scale:0;
+    scrubbing=true;
+    scrubPointer=px;
+    setCursor(Qt::SizeHorCursor);
+    if(!grab) scrubTo(px);
+}
+
+void TimelineWidget::scrubTo(int px) {
+    const double edge=std::clamp(px-scrubGrabOffset,double(head),double(width()-1));
+    d.setCursor(d.snap(fromSeconds((edge-head+scroll)/scale)));
 }
 
 Track* TimelineWidget::trackAt(int y) {
@@ -227,9 +262,12 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
         p.drawLine(x(m.time),0,x(m.time),height());
         p.drawText(x(m.time)+3,12,m.name);
     }
-    p.setPen(Theme::cursor());
+    p.setPen(QPen(Theme::cursor(),scrubbing?2:1));
     p.drawLine(x(d.cursor),0,x(d.cursor),height());
-    p.fillRect(x(d.cursor)-4,0,9,6,Qt::white);
+    const int playhead=x(d.cursor);
+    p.setBrush(Qt::white);
+    p.drawPolygon(QPolygon({{playhead-6,0},{playhead+6,0},{playhead+6,9},
+                            {playhead,16},{playhead-6,9}}));
     if(renderPosition){
         const int px=x(*renderPosition);
         const QColor renderColor("#ffb454");
@@ -295,6 +333,17 @@ void TimelineWidget::mousePressEvent(QMouseEvent* e){
     if(e->button()!=Qt::LeftButton) return;
     pause();
     origin=e->pos();
+    if(e->x()>=head && e->y()<ruler){
+        if(e->modifiers()&Qt::ShiftModifier){
+            anchor=timeAt(e->x());
+            selecting=true;
+            d.setLoop(anchor,anchor);
+            d.setCursor(anchor);
+        }else{
+            startScrub(e->x(),playheadHit(e->pos()));
+        }
+        return;
+    }
     auto tr=trackAt(e->y());
     if(tr) d.selectedTrackId=tr->id;
     if(e->x()<head){
@@ -329,6 +378,10 @@ void TimelineWidget::mousePressEvent(QMouseEvent* e){
             return;
         }
     }
+    if(e->modifiers()==Qt::NoModifier && playheadHit(e->pos())){
+        startScrub(e->x(),true);
+        return;
+    }
     anchor=timeAt(e->x());
     if(tr) for(auto it=tr->events.rbegin();it!=tr->events.rend();++it){
         if(e->x()<x(it->start)||e->x()>=x(it->end())) continue;
@@ -348,6 +401,14 @@ void TimelineWidget::mousePressEvent(QMouseEvent* e){
 }
 
 void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
+    if(scrubbing){
+        scrubPointer=e->x();
+        if(scrubPointer<head || scrubPointer>=width()){
+            if(!scrubScroll.isActive()) scrubScroll.start();
+        }else scrubScroll.stop();
+        scrubTo(scrubPointer);
+        return;
+    }
     if(headerId && e->buttons().testFlag(Qt::LeftButton)){
         if(dropIndex>=0 || (e->pos()-origin).manhattanLength()>=QApplication::startDragDistance()){
             setCursor(Qt::ClosedHandCursor);
@@ -389,6 +450,11 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
         return;
     }
     if(!e->buttons()){
+        if(e->x()>=head && e->y()<ruler){
+            setCursor(Qt::SizeHorCursor);
+            setToolTip(Ui::text("Arrastra el cursor · Mayús + arrastrar para seleccionar un intervalo"));
+            return;
+        }
         if(e->x()<head && trackAt(e->y())){
             int y=(e->y()-ruler)%row;
             bool button=y>=37 && y<62 && e->x()>=12 && e->x()<77;
@@ -401,6 +467,9 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
             if(auto ev=gainAt(e->pos())){
                 setCursor(Qt::SizeVerCursor);
                 setToolTip(gainLabel(trackAt(e->y())->type==TrackType::Video,ev->gain)+Ui::text(" · Arrastra arriba o abajo"));
+            }else if(playheadHit(e->pos())){
+                setCursor(Qt::SizeHorCursor);
+                setToolTip(Ui::text("Arrastra para mover el cursor"));
             }else{ unsetCursor(); setToolTip({}); }
             return;
         }
@@ -430,6 +499,12 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
 
 void TimelineWidget::mouseReleaseEvent(QMouseEvent* e){
     unsetCursor();
+    if(scrubbing && e->button()==Qt::LeftButton){
+        scrubScroll.stop();
+        scrubTo(e->x());
+        scrubbing=false;
+        return;
+    }
     if(gainDrag){
         if(e->button()!=Qt::LeftButton) return;
         int id=gainDrag;
@@ -499,7 +574,7 @@ void TimelineWidget::addTitle(Time at,int track){
 }
 
 void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
-    if(headerId || moving || drag || gainDrag) return;
+    if(headerId || moving || drag || gainDrag || scrubbing) return;
     pause();
     auto track=trackAt(e->y());
     int index=track?int(track-d.data.tracks.data()):-1;
@@ -634,7 +709,7 @@ void TimelineWidget::resetView(){
 
 void TimelineWidget::follow(){
     int px=x(d.cursor);
-    if(px<head||px>=width()) scroll=std::max(0,scroll+px-head-(width()-head)/4);
+    if(!scrubbing && (px<head||px>=width())) scroll=std::max(0,scroll+px-head-(width()-head)/4);
     update();
 }
 void TimelineWidget::wheelEvent(QWheelEvent* e){
@@ -647,7 +722,7 @@ void TimelineWidget::wheelEvent(QWheelEvent* e){
         wheelRemainder+=dy;
         top=std::clamp(top-wheelRemainder/120,0,std::max(0,int(d.data.tracks.size())-1));
         wheelRemainder%=120;
-    } else if(!moving && !drag && !selecting && !panning){
+    } else if(!moving && !drag && !selecting && !scrubbing && !panning){
         if(!zoomTimer.isActive()) zoomTarget=scale;
         zoomAnchor=int(e->position().x());
         zoomTarget=std::clamp(zoomTarget*std::pow(1.22,dy/120.),0.5,12000.);

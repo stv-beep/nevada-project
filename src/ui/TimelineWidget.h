@@ -33,6 +33,13 @@ class TimelineWidget : public QWidget {
     double scale=75, zoomTarget=75;
     int zoomAnchor=180;
     QTimer zoomTimer;
+    QTimer scrubScroll;
+    bool scrubbing=false;
+    int scrubPointer=0;
+    double scrubGrabOffset=0;
+    bool playheadHit(QPoint point) const;
+    void startScrub(int px, bool grab);
+    void scrubTo(int px);
     int scroll=0, top=0;
     std::optional<Time> renderPosition;
     int scrollBeforeRender=0;
