@@ -1,4 +1,4 @@
-﻿#include "engine/Compositor.h"
+#include "engine/Compositor.h"
 #include <QPainter>
 #include <QElapsedTimer>
 #include <QtConcurrent/QtConcurrentRun>
@@ -53,6 +53,39 @@ void drawFramed(QPainter& painter,const QImage& image,QSize output,QRect fit,con
     painter.restore();
 }
 
+void applyClipColor(QImage& image, const ClipColor& color) {
+    if (image.isNull() || color.isNeutral()) return;
+    if (image.format() != QImage::Format_ARGB32_Premultiplied)
+        image.convertTo(QImage::Format_ARGB32_Premultiplied);
+
+    // Work in display RGB with a gamma approximation for exposure.
+    // Scale the contrast pivot by alpha to keep transparent edges premultiplied.
+    const double gain = std::exp2(color.exposure / 220.0);
+    const double warmth = color.temperature * 0.0035;
+    const double contrast = 1.0 + color.contrast / 100.0;
+    const int temperature = qRound(256 * warmth);
+    const int level = qRound(4096 * gain * contrast);
+    const int pivot = qRound(2048 * (1.0 - contrast));
+    const int saturation = qRound(256 * (1.0 + color.saturation / 100.0));
+
+    for (int y = 0; y < image.height(); ++y) {
+        auto* row = reinterpret_cast<QRgb*>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const QRgb pixel = row[x];
+            const int r = (qRed(pixel) * (256 + temperature) + 128) >> 8;
+            const int g = qGreen(pixel);
+            const int b = (qBlue(pixel) * (256 - temperature) + 128) >> 8;
+            const int a = qAlpha(pixel);
+            const int gray = ((54 * r + 183 * g + 19 * b + 128) >> 8) * (256 - saturation);
+            const int offset = (pivot * a + 2048) * 256;
+            auto channel = [&](int value) {
+                return std::clamp(((value * saturation + gray) * level + offset) >> 20, 0, a);
+            };
+            row[x] = qRgba(channel(r), channel(g), channel(b), a);
+        }
+    }
+}
+
 double eventFade(const Event& e, Time t) {
     double f = 1.0;
     Time local = t - e.start;
@@ -90,7 +123,7 @@ std::vector<Compositor::Layer> Compositor::layersAt(const ProjectData& p, Time t
             if(!(framing==Framing{})) visible=placement({w,h},rect,framing).visible;
             if(!visible.intersects(canvas)) return false;
             layers.push_back({&e, m, alpha, framing, rect});
-            return alpha >= 0.999 && visible.contains(canvas);
+            return !m->isImage && alpha >= 0.999 && visible.contains(canvas);
         };
         // Text is a transparent overlay even when dropped onto a footage track.
         while(top!=tr.events.rend() && top->title){
@@ -222,7 +255,8 @@ void blendPlane(AVFrame* dst, int plane, AVFrame* a, AVFrame* b, double wa, doub
 bool Compositor::composeNV12(const std::vector<Layer>& layers, Time t, AVFrame* dst) {
     if (!m_hw || dst->format!=AV_PIX_FMT_NV12 || layers.empty() || layers.size()>2) return false;
     for (const auto& layer:layers) {
-        if (!layer.media || !(layer.framing==Framing{}) || layer.media->isImage || layer.media->width!=dst->width || layer.media->height!=dst->height ||
+        if (!layer.media || !layer.event->color.isNeutral() || !(layer.framing==Framing{}) ||
+            layer.media->isImage || layer.media->width!=dst->width || layer.media->height!=dst->height ||
             layer.rect!=QRect(0,0,dst->width,dst->height)) return false;
     }
     ++m_stamp;
@@ -261,10 +295,10 @@ AVFrame* Compositor::decodedFrame(const Layer& l, Time t) {
     return d ? d->decodedFrameAt(src) : nullptr;
 }
 
-QImage Compositor::compose(const ProjectData& p, Time t, int w, int h) {
+QImage Compositor::compose(const ProjectData& p, Time t, int w, int h, QThreadPool* layerWorkers) {
     setSmoothGaps(p.smoothGaps);
     QImage out(w, h, QImage::Format_ARGB32_Premultiplied);
-    composeInto(layersAt(p, t, w, h), t, out);
+    composeInto(layersAt(p, t, w, h), t, out, nullptr, layerWorkers);
     return out;
 }
 
@@ -278,6 +312,7 @@ void Compositor::composeInto(const std::vector<Layer>& layers, Time t, QImage& o
     // codec, scaling context and output image until the join below.
     if (layers.size()==2 && layers[0].media && layers[1].media &&
         layers[0].framing==Framing{} && layers[1].framing==Framing{} &&
+        layers[0].event->color.isNeutral() && layers[1].event->color.isNeutral() &&
         !layers[0].media->isImage && !layers[1].media->isImage &&
         layers[0].opacity>=0.999 && layers[0].rect==out.rect() && layers[1].rect==out.rect()) {
         auto source=[t](const Layer& l){return l.event->offset + t - l.event->start;};
@@ -330,6 +365,7 @@ void Compositor::composeInto(const std::vector<Layer>& layers, Time t, QImage& o
             const Time source=layer.event->offset+t-layer.event->start;
             result.image=decoder->frameAt(source,iw,ih,timing?&result.decodeNs:nullptr);
         }
+        if (layer.media) applyClipColor(result.image, layer.event->color);
         if(timing) result.scaleNs=stage.nsecsElapsed()-result.decodeNs;
         return result;
     };

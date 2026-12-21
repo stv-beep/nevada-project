@@ -1,5 +1,6 @@
 ﻿#include "MainWindow.h"
 #include "ui/Language.h"
+#include "ui/ClipColorEditor.h"
 #include "RenderUsage.h"
 #include "MediaPoolWidget.h"
 #include "PreviewWidget.h"
@@ -574,6 +575,28 @@ bool MainWindow::verifySession(){
     render();
     d.undoEdit();
     if(!verified || before!=d.data.toJson()) return false;
+    const int clipId = d.data.tracks.front().events.front().id;
+    verified = false;
+    QTimer::singleShot(0, this, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        const auto controls = dialog->findChildren<QDoubleSpinBox*>();
+        auto* image = dialog->findChild<QLabel*>("clipColorPreview");
+        auto* original = dialog->findChild<QCheckBox*>();
+        if (controls.size() == 4 && image && original && !image->pixmap(Qt::ReturnByValue).isNull()) {
+            const auto beforeColor = image->pixmap(Qt::ReturnByValue).toImage();
+            controls.front()->setValue(1.0);
+            verified = image->pixmap(Qt::ReturnByValue).toImage() != beforeColor &&
+                       dialog->windowTitle().startsWith(english ? "Color Correction" : "Corrección de color");
+            original->setChecked(true);
+            verified = verified && image->pixmap(Qt::ReturnByValue).toImage() == beforeColor;
+        }
+        dialog->accept();
+    });
+    editClipColor(this, d, clipId, snapshot.media.front().proxyPath, cursor);
+    if (!verified || d.findEvent(clipId)->color.exposure != 100) return false;
+    d.undoEdit();
+    if (before != d.data.toJson()) return false;
     auto menu=findChild<QMenu*>("languageMenu");
     if(!menu || menu->actions().size()!=2) return false;
     QTimer::singleShot(0,this,[]{

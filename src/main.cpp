@@ -202,6 +202,48 @@ static int smokeTest(const QStringList& args) {
         return light(img.width()/4)<12 && light(img.width()*3/4)>24;
     };
     if(!checkFrame(comp.compose(p,950000,960,540))) return 56;
+    const ClipColor correction{25, 10, -100, 15};
+    p.tracks.front().events.front().color = correction;
+    const auto colorRoundTrip = ProjectData::fromJson(p.toJson());
+    if (!(colorRoundTrip.tracks.front().events.front().color == correction) ||
+        !colorRoundTrip.tracks.front().events.back().color.isNeutral() ||
+        !colorRoundTrip.tracks[1].events.front().color.isNeutral()) return 83;
+    {
+        Document colors;
+        colors.data = p;
+        const auto sourceId = colors.data.tracks.front().events.front().id;
+        auto& target = colors.data.tracks.front().events.back();
+        target.selected = true;
+        const int targetId = target.id;
+        Event duplicate = target;
+        duplicate.id = colors.data.newId();
+        colors.data.tracks.front().events.push_back(duplicate);
+        auto& audioTarget = colors.data.tracks[1].events.front();
+        audioTarget.selected = true;
+        const int audioId = audioTarget.id;
+        colors.copyClipColor(sourceId);
+        colors.pasteClipColor(targetId);
+        if (!(colors.findEvent(targetId)->color == correction) ||
+            !(colors.findEvent(duplicate.id)->color == correction) ||
+            !colors.findEvent(audioId)->color.isNeutral()) return 88;
+        colors.undoEdit();
+        if (!colors.findEvent(targetId)->color.isNeutral() ||
+            !colors.findEvent(duplicate.id)->color.isNeutral()) return 89;
+    }
+    auto chroma = [](const QImage& image) {
+        int maxChroma = 0;
+        if (image.isNull()) return -1;
+        for (int y = 8; y < image.height(); y += 16) {
+            for (int x = 8; x < image.width(); x += 16) {
+                const QRgb pixel = image.pixel(x, y);
+                const auto [low, high] = std::minmax({qRed(pixel), qGreen(pixel), qBlue(pixel)});
+                maxChroma = std::max(maxChroma, high - low);
+            }
+        }
+        return maxChroma;
+    };
+    if (chroma(comp.compose(p, 300000, 960, 540)) != 0 ||
+        chroma(comp.compose(p, 950000, 960, 540)) < 60) return 84;
     RenderSettings settings;
     settings.encoder=args[4];
     settings.path=args[3];
@@ -224,6 +266,9 @@ static int smokeTest(const QStringList& args) {
     if(!reportedLastFrame) return 68;
     VideoDecoder output;
     if(!output.open(args[3],false) || !checkFrame(output.frameAt(950000,960,540))) return 57;
+    const int renderedChroma = chroma(output.frameAt(300000, 960, 540));
+    if (renderedChroma < 0 || renderedChroma > 8) return 85;
+    p.tracks.front().events.front().color = {};
     Document titles;
     titles.data=p;
     TitleStyle style;

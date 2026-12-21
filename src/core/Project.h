@@ -38,6 +38,20 @@ struct Framing {
 };
 using PanKeys = std::map<Time,Framing>;
 
+struct ClipColor {
+    // Exposure is in hundredths of a stop, other controls are relative percentages.
+    int exposure = 0;
+    int contrast = 0;
+    int saturation = 0;
+    int temperature = 0;
+
+    bool operator==(const ClipColor& other) const {
+        return exposure == other.exposure && contrast == other.contrast &&
+               saturation == other.saturation && temperature == other.temperature;
+    }
+    bool isNeutral() const { return *this == ClipColor{}; }
+};
+
 struct TitleStyle {
     QString text = "Título";
     QString family = "Segoe UI";
@@ -65,6 +79,7 @@ struct Event {
     int groupId = 0;     // events sharing groupId move together (A/V link)
     bool selected = false;
     PanKeys pan; // Source times keep motion aligned through splits and trims.
+    ClipColor color;
     std::optional<TitleStyle> title;
     Framing framingAt(Time source) const;
     Time end() const { return start + length; }

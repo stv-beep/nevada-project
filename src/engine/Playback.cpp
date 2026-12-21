@@ -132,6 +132,8 @@ void PlaybackEngine::stop() {
 
 void PlaybackEngine::videoLoop() {
     std::unique_ptr<Compositor> comp(new Compositor(true));
+    QThreadPool layerWorkers;
+    layerWorkers.setMaxThreadCount(2);
     int64_t lastFrame = -1;
     uint64_t previousGeneration = 0;
     Time previousPosition = -1;
@@ -193,7 +195,7 @@ void PlaybackEngine::videoLoop() {
         lastFrame = playing ? fr : -1;
         Time ft = frameToTime(fr, proj->fps);
         if (playing && speed==1.0) comp->preload(*proj,ft);
-        QImage img = comp->compose(*proj, ft, w, h);
+        QImage img = comp->compose(*proj, ft, w, h, playing ? &layerWorkers : nullptr);
         if (playing && speed==1.0) {
             // Bound queued images if the window is busy (for example during import).
             if (m_pending.load()>=5) continue;

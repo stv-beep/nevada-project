@@ -113,6 +113,10 @@ QJsonObject ProjectData::toJson() const {
             k["fadeOut"] = t2j(e.fadeOut);
             k["gain"] = e.gain;
             if(e.title) k["title"] = e.title->toJson();
+            if (!e.color.isNeutral()) {
+                k["color"] = QJsonObject{{"exposure", e.color.exposure}, {"contrast", e.color.contrast},
+                                        {"saturation", e.color.saturation}, {"temperature", e.color.temperature}};
+            }
             if(!e.pan.empty()){
                 QJsonArray keys;
                 for(const auto& key:e.pan){
@@ -179,6 +183,11 @@ ProjectData ProjectData::fromJson(const QJsonObject& o) {
             e.fadeOut = j2t(k["fadeOut"]);
             e.gain = k["gain"].toDouble(1.0);
             if(k["title"].isObject()) e.title=TitleStyle::fromJson(k["title"].toObject());
+            const auto color = k["color"].toObject();
+            e.color = {std::clamp(color["exposure"].toInt(), -200, 200),
+                       std::clamp(color["contrast"].toInt(), -100, 100),
+                       std::clamp(color["saturation"].toInt(), -100, 100),
+                       std::clamp(color["temperature"].toInt(), -100, 100)};
             for(const auto& key:k["panCrop"].toArray()){
                 auto row=key.toArray();
                 if(row.size()!=Framing::Count+1 || !row.at(0).isDouble()) continue;

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "core/Project.h"
 #include <QObject>
 
@@ -49,6 +49,9 @@ public:
     std::vector<Event> edgePreview(int id, Edge edge, Time target);
     void editEdge(int id, Edge edge, Time target);
     void setEventGain(int id, double gain);
+    void copyClipColor(int id);
+    void pasteClipColor(int id);
+    bool hasCopiedClipColor() const { return m_copiedColor.has_value(); }
     void trimToLoop();                    // Ctrl+T
     void selectAll();                     // Ctrl+A
     void deselectAll();
@@ -78,6 +81,8 @@ signals:
 private:
     void sortEvents();
     void rippleAfter(const std::vector<std::pair<int, Time>>& cuts);
+    bool supportsClipColor(const Event& event) const;
     struct ClipItem { int trackOffset; TrackType type; Event ev; };
     std::vector<ClipItem> m_clipboard;
+    std::optional<ClipColor> m_copiedColor;
 };

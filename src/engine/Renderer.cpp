@@ -141,6 +141,7 @@ bool Renderer::render(QString& err) {
     AVCodecContext* actx = nullptr;
     AVFrame* vframe = nullptr;
     AVFrame* aframe = nullptr;
+    AVFrame* rgbFrame = nullptr;
     AVPacket* pkt = av_packet_alloc();
     SwsContext* rgb2yuv = nullptr;
 
@@ -152,6 +153,7 @@ bool Renderer::render(QString& err) {
         avcodec_free_context(&actx);
         av_frame_free(&vframe);
         av_frame_free(&aframe);
+        av_frame_free(&rgbFrame);
         av_packet_free(&pkt);
         sws_freeContext(rgb2yuv);
     }};
@@ -275,7 +277,8 @@ bool Renderer::render(QString& err) {
         } else if (comp.composeNV12(layers,t,vframe)) {
             done = true;
         } else if (layers.size() == 1 && layers[0].media && !layers[0].media->isImage && layers[0].opacity >= 0.999 &&
-                   layers[0].framing==Framing{} && layers[0].rect == QRect(0, 0, W, H)) {
+                   layers[0].event->color.isNeutral() && layers[0].framing==Framing{} &&
+                   layers[0].rect == QRect(0, 0, W, H)) {
             // Fast path: decode -> scale/convert straight into the encoder frame
             AVFrame* src = comp.decodedFrame(layers[0], t);
             if (src && comp.lastDecoder()) done = comp.lastDecoder()->scaleInto(src, vframe);
@@ -289,16 +292,37 @@ bool Renderer::render(QString& err) {
                 stageClock.start();
             }
             if (!rgb2yuv) {
-                rgb2yuv = sws_getContext(W, H, AV_PIX_FMT_BGRA, W, H, AVPixelFormat(vframe->format),
-                                       SWS_BICUBIC, nullptr, nullptr, nullptr);
-                if (!rgb2yuv) { err = Ui::text("No se pudo preparar la conversión de color."); return false; }
+                rgb2yuv = sws_alloc_context();
+                rgbFrame = av_frame_alloc();
+                if (!rgb2yuv || !rgbFrame) {
+                    err = Ui::text("No se pudo preparar la conversión de color.");
+                    return false;
+                }
+                rgbFrame->width = rgb2yuv->src_w = rgb2yuv->dst_w = W;
+                rgbFrame->height = rgb2yuv->src_h = rgb2yuv->dst_h = H;
+                rgbFrame->format = rgb2yuv->src_format = AV_PIX_FMT_BGRA;
+                rgb2yuv->dst_format = AVPixelFormat(vframe->format);
+                rgb2yuv->flags = SWS_BICUBIC;
+                rgb2yuv->threads = W * int64_t(H) >= 3840 * 2160 ? 4 : 1;
                 const int* coefRgb = sws_getCoefficients(SWS_CS_DEFAULT);
                 const int* coef709 = sws_getCoefficients(SWS_CS_ITU709);
-                sws_setColorspaceDetails(rgb2yuv, coefRgb, 1, coef709, 0, 0, 1 << 16, 1 << 16);
+                if (sws_init_context(rgb2yuv, nullptr, nullptr) < 0 ||
+                    sws_setColorspaceDetails(rgb2yuv, coefRgb, 1, coef709, 0, 0, 1 << 16, 1 << 16) < 0) {
+                    err = Ui::text("No se pudo preparar la conversión de color.");
+                    return false;
+                }
             }
-            const uint8_t* srcData[4] = {composition.constBits(), nullptr, nullptr, nullptr};
-            int srcLs[4] = {int(composition.bytesPerLine()), 0, 0, 0};
-            sws_scale(rgb2yuv, srcData, srcLs, 0, H, vframe->data, vframe->linesize);
+            // swscale borrows the image for the duration of this synchronous conversion.
+            rgbFrame->data[0] = const_cast<uint8_t*>(composition.constBits());
+            rgbFrame->linesize[0] = int(composition.bytesPerLine());
+            rgbFrame->buf[0] = av_buffer_create(rgbFrame->data[0], composition.sizeInBytes(),
+                                                [](void*, uint8_t*) {}, nullptr, AV_BUFFER_FLAG_READONLY);
+            const int converted = rgbFrame->buf[0] ? sws_scale_frame(rgb2yuv, vframe, rgbFrame) : AVERROR(ENOMEM);
+            av_buffer_unref(&rgbFrame->buf[0]);
+            if (converted < 0) {
+                err = Ui::text("No se pudo preparar la conversión de color.");
+                return false;
+            }
             if(m_s.profileStages) outputColorNs+=stageClock.nsecsElapsed();
         }
         else if(m_s.profileStages) prepareNs+=stageClock.nsecsElapsed();

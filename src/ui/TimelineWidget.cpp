@@ -1,6 +1,7 @@
 ﻿#include "TimelineWidget.h"
 #include "ui/Language.h"
 #include "PanCrop.h"
+#include "ui/ClipColorEditor.h"
 #include "TitleEditor.h"
 #include "MediaPoolWidget.h"
 #include "Theme.h"
@@ -599,6 +600,17 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
                 if(editTitle(this,d.data,at,id,style)) d.setTitle(id,style);
             });
         }else if(video){
+            if (const auto* media = d.data.findMedia(ev->mediaId); media && media->hasVideo) {
+                auto correction = menu.addAction(Ui::text("Corrección de color") + "…");
+                connect(correction, &QAction::triggered, this, [this, id, at=timeAt(e->x()), path=media->path] {
+                    editClipColor(this, d, id, proxyPath ? proxyPath(path) : QString(), at);
+                });
+                auto copy = menu.addAction(Ui::text("Copiar corrección de color"));
+                connect(copy, &QAction::triggered, this, [this, id] { d.copyClipColor(id); });
+                auto paste = menu.addAction(Ui::text("Pegar corrección de color"));
+                paste->setEnabled(d.hasCopiedClipColor());
+                connect(paste, &QAction::triggered, this, [this, id] { d.pasteClipColor(id); });
+            }
             auto pan=menu.addAction("Pan/Crop…");
             connect(pan,&QAction::triggered,this,[this,id]{
                 auto ev=d.findEvent(id);

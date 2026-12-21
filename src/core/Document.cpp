@@ -1,4 +1,4 @@
-﻿#include "core/Document.h"
+#include "core/Document.h"
 #include "ui/Language.h"
 #include <algorithm>
 #include <map>
@@ -24,6 +24,7 @@ void Document::resetNew() {
     loopStart = loopEnd = 0;
     selectedTrackId = v.id;
     m_clipboard.clear();
+    m_copiedColor.reset();
 }
 
 void Document::checkpoint(const QString& label) {
@@ -380,6 +381,43 @@ void Document::setEventGain(int id, double gain) {
     if (!event || event->gain == gain) return;
     checkpoint("Clip level");
     event->gain = gain;
+    commit();
+}
+
+bool Document::supportsClipColor(const Event& event) const {
+    const auto* media = data.findMedia(event.mediaId);
+    return !event.title && media && media->hasVideo;
+}
+
+void Document::copyClipColor(int id) {
+    Track* track = nullptr;
+    const auto* event = findEvent(id, &track);
+    if (event && track->type == TrackType::Video && supportsClipColor(*event))
+        m_copiedColor = event->color;
+}
+
+void Document::pasteClipColor(int id) {
+    if (!m_copiedColor) return;
+    Track* track = nullptr;
+    auto* clicked = findEvent(id, &track);
+    if (!clicked || track->type != TrackType::Video || !supportsClipColor(*clicked)) return;
+
+    std::vector<Event*> targets;
+    if (clicked->selected) {
+        for (auto& candidate : data.tracks) {
+            if (candidate.type != TrackType::Video) continue;
+            for (auto& event : candidate.events) {
+                if (event.selected && !(event.color == *m_copiedColor) && supportsClipColor(event))
+                    targets.push_back(&event);
+            }
+        }
+    } else if (!(clicked->color == *m_copiedColor)) {
+        targets.push_back(clicked);
+    }
+    if (targets.empty()) return;
+
+    checkpoint(Ui::text("Pegar corrección de color"));
+    for (auto* event : targets) event->color = *m_copiedColor;
     commit();
 }
 

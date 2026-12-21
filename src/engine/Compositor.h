@@ -28,7 +28,7 @@ public:
     // first fully-opaque full-frame layer.
     std::vector<Layer> layersAt(const ProjectData& p, Time t, int w, int h) const;
 
-    QImage compose(const ProjectData& p, Time t, int w, int h);
+    QImage compose(const ProjectData& p, Time t, int w, int h, QThreadPool* layerWorkers=nullptr);
     struct CompositionTiming {
         qint64 decodeNs=0, scaleNs=0, paintNs=0;
         int frames=0;
@@ -72,5 +72,6 @@ private:
 
 class QPainter;
 void drawFramed(QPainter& painter,const QImage& image,QSize output,QRect fit,const Framing& framing);
+void applyClipColor(QImage& image, const ClipColor& color);
 QRect fitRect(int srcW, int srcH, int dstW, int dstH, bool fill=false);
 double eventFade(const Event& e, Time t);

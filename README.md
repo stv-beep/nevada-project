@@ -4,7 +4,7 @@
 
 <img src="assets/logo.svg" alt="Nevada Video Editor" width="440">
 
-**Version 0.8.1 · Windows x64 · Early development**
+**Version 0.8.2 · Windows x64 · Early development**
 
 Download the portable Windows build from [GitHub Releases](https://github.com/stv-beep/nevada-project/releases). Extract the entire ZIP into a writable folder and run `Nevada.exe`.
 
@@ -15,6 +15,12 @@ Nevada uses C++17, Qt Widgets and FFmpeg. It scales down the preview to reduce p
 Project artwork is available as a [transparent horizontal logo](assets/logo.png), a [vector symbol](assets/icon.svg) and a [promotional banner](assets/banner.png).
 
 ![Nevada 0.4.1 showing a continuous strip of video thumbnails, linked audio and track handles](docs/nevada-0.4.1.png)
+
+## Color correction per clip
+
+Right-click a video or still-image clip and choose **Color Correction…** to adjust **Exposure**, **Contrast**, **Saturation**, and **Temperature**. The preview updates as you move the sliders. Use the timeline slider to check another frame or **Show Original** to compare. **Apply** saves the correction with that clip and includes it in exports. You can undo the edit or use **Reset All** in the dialog.
+
+Choose **Copy Color Correction** on the source clip. To apply it to several clips, Ctrl-click to select them, then right-click one of them and choose **Paste Color Correction**. One undo restores the previous color on all the affected clips. You can still adjust each clip separately.
 
 ## Changes in 0.8.0
 
@@ -163,6 +169,8 @@ An orange marker and timeline timecode show the most recently processed frame. *
 
 The general compositor prepares up to three video layers concurrently during export and paints them in track order. This can speed up projects with visible overlays and Pan/Crop. In a three-second 4K60 test with three HEVC layers and two Pan/Crop transforms, the measured baseline was 20.7 seconds. Two runs after the change took 13.3 and 19.5 seconds on an RTX 4070 using the same H.264 NVENC settings. The resulting MP4 files were byte-identical.
 
+For UHD-sized exports, the compositor also splits the final RGB-to-YUV conversion across four threads. A separate comparison on the same three-second section at 4K60 with H.264 NVENC took 19.0–20.2 seconds before this change and 15.4–16.9 seconds after it. The MP4 files were byte-identical across those runs.
+
 | Encoder | Current status |
 | --- | --- |
 | NVIDIA NVENC | H.264 export tested at 4K60 on a GeForce RTX 4070 |
@@ -218,6 +226,8 @@ Get-Content .\build\benchmark.log
 ```
 
 This measures initial seeking, 960 × 540 composition, playback frames delivered to the Qt event loop with audio muted, and a 4K60 H.264 NVENC export. It does not measure physical display refresh. The export stage requires NVENC.
+
+Nevada 0.8.2 prepares up to three layers concurrently during playback. In two runs of a three-second section with three 4K HEVC clips and two Pan/Crop transforms, the 960 × 540 preview delivered 165 and 180 of 180 frames. The serial playback baseline delivered 92 and 103 frames. The exports matched byte for byte.
 
 Use `--benchmark-render "projects\example.nevada" 0 "build\sample.mp4" 15 normal` to measure the export alone and log CPU and GPU samples. The log reports wall time spent preparing frames, converting output color, encoding and writing video, and processing audio. It also breaks down general RGB composition. Those per-layer times can overlap across threads. Choose `fast` to measure the faster encoding profile or `no-faststart` to measure standard encoding without the final MP4 rearrangement. Use a fresh output filename for each run.
 
