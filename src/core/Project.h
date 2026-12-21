@@ -96,6 +96,7 @@ struct Track {
     int id = 0;
     TrackType type = TrackType::Video;
     QString name;
+    QColor color;
     bool mute = false;
     bool solo = false;
     double level = 1.0;  // composite level (video) / volume (audio)
@@ -125,6 +126,7 @@ struct ProjectData {
     int newId() { return nextId++; }
     const MediaInfo* findMedia(int id) const;
     Track* findTrack(int id);
+    void assignTrackColors();
     Time duration() const;
 
     QJsonObject toJson() const;

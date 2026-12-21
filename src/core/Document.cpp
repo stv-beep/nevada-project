@@ -18,6 +18,7 @@ void Document::resetNew() {
     a.type = TrackType::Audio;
     a.name = "Audio 1";
     data.tracks = {v, a};
+    data.assignTrackColors();
     undo.clear();
     filePath.clear();
     modified = false;
@@ -34,6 +35,7 @@ void Document::checkpoint(const QString& label) {
 }
 
 void Document::commit() {
+    data.assignTrackColors();
     if(!data.findTrack(selectedTrackId)) selectedTrackId=data.tracks.empty()?0:data.tracks.front().id;
     sortEvents();
     emit changed();

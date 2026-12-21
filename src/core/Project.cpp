@@ -60,6 +60,27 @@ Track* ProjectData::findTrack(int id) {
     return nullptr;
 }
 
+void ProjectData::assignTrackColors() {
+    if (std::all_of(tracks.begin(), tracks.end(), [](const Track& track) { return track.color.isValid(); }))
+        return;
+    static constexpr std::array<QRgb, 10> palette{
+        0xff4f86cf, 0xff4ca77a, 0xff9879cc, 0xffdc8851, 0xff54abae,
+        0xffc86686, 0xffc2a14c, 0xff829c4e, 0xffd06761, 0xff718ab0
+    };
+    std::array<int, palette.size()> uses{};
+    for (const auto& track : tracks) {
+        if (!track.color.isValid()) continue;
+        const auto color = std::find(palette.begin(), palette.end(), track.color.rgb());
+        if (color != palette.end()) ++uses[color - palette.begin()];
+    }
+    for (auto& track : tracks) {
+        if (track.color.isValid()) continue;
+        const auto slot = std::min_element(uses.begin(), uses.end()) - uses.begin();
+        track.color = QColor::fromRgb(palette[slot]);
+        ++uses[slot];
+    }
+}
+
 Time ProjectData::duration() const {
     Time d = 0;
     for (const auto& t : tracks)
@@ -97,6 +118,7 @@ QJsonObject ProjectData::toJson() const {
         j["id"] = t.id;
         j["type"] = t.type == TrackType::Video ? "video" : "audio";
         j["name"] = t.name;
+        if (t.color.isValid()) j["color"] = t.color.name();
         j["mute"] = t.mute;
         j["solo"] = t.solo;
         j["level"] = t.level;
@@ -167,6 +189,8 @@ ProjectData ProjectData::fromJson(const QJsonObject& o) {
         t.id = j["id"].toInt();
         t.type = j["type"].toString() == "audio" ? TrackType::Audio : TrackType::Video;
         t.name = j["name"].toString();
+        t.color = QColor(j["color"].toString());
+        if (t.color.isValid()) t.color.setAlpha(255);
         t.mute = j["mute"].toBool();
         t.solo = j["solo"].toBool();
         t.level = j["level"].toDouble(1.0);
@@ -208,5 +232,6 @@ ProjectData ProjectData::fromJson(const QJsonObject& o) {
         m.name = v.toObject()["name"].toString();
         p.markers.push_back(m);
     }
+    p.assignTrackColors();
     return p;
 }

@@ -92,6 +92,7 @@ Click the video or audio of a linked clip and press **U**. Only the part you cli
 ## What's new in 0.4.1
 
 - **Track priority** — Drag a track header up or down. A blue line marks the destination. Hold near the top or bottom of the timeline to scroll. Higher video tracks appear in front of lower ones in both the preview and the export. Reordering audio tracks preserves the mix.
+- **Track colors** — The current source build assigns a color to each track and uses it on the track header, clips, and audio waveforms. The color follows the track when reordered and is saved with the project.
 - **Track menu** — Right-click a track header or its lane to add a video or audio track, rename, move, mute, solo or delete the selected track. Deleting a track removes its events from the timeline. Ctrl + Z restores them.
 - **Timeline thumbnails** — The timeline now fits roughly twice as many thumbnails across the same width. Nevada loads the visible area first, then prepares images on both sides. A nearby cached frame can appear briefly while the requested frame loads.
 

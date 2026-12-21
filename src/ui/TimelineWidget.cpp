@@ -133,9 +133,13 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
     for(int i=top;i<int(d.data.tracks.size()) && y<height();++i,y+=row){
         auto& tr=d.data.tracks[i];
         bool video=tr.type==TrackType::Video;
-        QColor color=video?Theme::videoEvent():Theme::audioEvent();
+        const QColor color = tr.color.isValid() ? tr.color
+            : (video ? Theme::videoEvent() : Theme::audioEvent());
         p.fillRect(0,y,head-1,row-2,tr.id==d.selectedTrackId?Theme::trackHeaderSel():Theme::trackHeader());
-        p.fillRect(0,y,4,row-2,color.lighter(160));
+        QColor tint = color;
+        tint.setAlpha(42);
+        p.fillRect(0,y,head-1,row-2,tint);
+        p.fillRect(0,y,6,row-2,color);
         p.setPen(Qt::white);
         p.drawText(13,y+23,fontMetrics().elidedText(tr.name,Qt::ElideRight,head-45));
         p.setPen(Qt::NoPen);
@@ -161,6 +165,8 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
                        tr.id == volumeTrackId ? Theme::eventSelected() : Theme::text());
         }
         p.fillRect(head,y,width()-head,row-2,video?Theme::trackVideo():Theme::trackAudio());
+        tint.setAlpha(16);
+        p.fillRect(head,y,width()-head,row-2,tint);
         p.save();
         p.setClipRect(head,y,width()-head,row);
         std::optional<Event> previous;
@@ -192,9 +198,10 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
                 }
                 continue;
             }
-            p.fillRect(box,ev.title?QColor("#554275"):color);
-            p.fillRect(box.x(),box.y(),box.width(),21,color.darker(135));
-            p.setPen(QPen(ev.selected?Theme::eventSelected():color.lighter(145),ev.selected?2:1));
+            const QColor bodyColor = color.darker(150);
+            p.fillRect(box, bodyColor);
+            p.fillRect(box.x(),box.y(),box.width(),21,color.darker(161));
+            p.setPen(QPen(ev.selected?Theme::eventSelected():color.lighter(125),ev.selected?2:1));
             p.drawRect(box.adjusted(1,1,-1,-1));
             auto m=d.data.findMedia(ev.mediaId);
             p.save();
@@ -229,7 +236,7 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
                 if(proxyPath) media.proxyPath=proxyPath(m->path);
                 thumbs.draw(p,media,ev,box.adjusted(2,22,-2,-2),scale,QRect(head,y,width()-head,row));
             }
-            else if(m) waves.paint(p,m->path,ev,box.adjusted(0,22,0,-2),scale);
+            else if(m) waves.paint(p,m->path,ev,box.adjusted(0,22,0,-2),scale,color.lighter(175));
             p.setRenderHint(QPainter::Antialiasing);
             for(bool left:{true,false}){
                 Time length=left?ev.fadeIn:ev.fadeOut;

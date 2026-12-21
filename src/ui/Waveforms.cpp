@@ -68,11 +68,11 @@ void Waveforms::sync(const ProjectData& project) {
 }
 
 void Waveforms::paint(QPainter& painter,const QString& path,const Event& event,
-                      QRect box,double pixelsPerSecond){
+                      QRect box,double pixelsPerSecond,const QColor& color){
     auto entry=cache.value(path);
     if(!entry) return;
     const auto& data=entry->peaks;
-    painter.setPen(QColor("#c1f7da"));
+    painter.setPen(color);
     if(data.isEmpty()){
         painter.drawText(box.adjusted(6,0,-4,0),Qt::AlignVCenter,
                          entry->finished?Ui::text("Audio no disponible"):Ui::text("Calculando onda…"));

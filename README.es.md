@@ -92,6 +92,7 @@ Haz clic en el vídeo o en el audio de un clip enlazado y pulsa **U**. Queda sel
 ## Novedades en 0.4.1
 
 - **Prioridad de las pistas.** Arrastra una cabecera de pista hacia arriba o abajo. Una línea azul indica el destino. Mantén el puntero cerca de los bordes superior e inferior de la línea de tiempo para desplazarte. Las pistas de vídeo superiores aparecen delante de las inferiores tanto en la vista previa como en la exportación. Reordenar pistas de audio conserva la mezcla.
+- **Colores de pista.** La compilación del código fuente actual asigna un color a cada pista y lo aplica a la cabecera, los clips y las formas de onda del audio. El color sigue a la pista al reordenarla y se guarda con el proyecto.
 - **Menú de pista.** Haz clic derecho en la cabecera o el carril de una pista para añadir pistas de vídeo o audio, cambiarles el nombre, moverlas, silenciarlas, activar el modo solo o eliminar la pista seleccionada. Eliminar una pista quita sus clips de la línea de tiempo. **Ctrl + Z** los restaura.
 - **Miniaturas en la línea de tiempo.** Caben aproximadamente el doble de miniaturas en el mismo ancho. Nevada carga primero la zona visible y prepara imágenes a ambos lados. Puede aparecer brevemente un fotograma cercano de la caché mientras se carga el solicitado.
 

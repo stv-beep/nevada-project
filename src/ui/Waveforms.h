@@ -20,5 +20,5 @@ public:
     ~Waveforms() override;
     void sync(const ProjectData& project);
     void paint(QPainter& painter, const QString& path, const Event& event,
-               QRect box, double pixelsPerSecond);
+               QRect box, double pixelsPerSecond, const QColor& color);
 };

@@ -21,6 +21,7 @@
 #include <QSlider>
 #include <QDir>
 #include <QAction>
+#include <set>
 #include "ui/TimelineWidget.h"
 
 static int smokeTest(const QStringList& args) {
@@ -30,6 +31,24 @@ static int smokeTest(const QStringList& args) {
         if(option.name==args[4]) available=true;
     if(!available) return 8;
     Document d;
+    {
+        Document tracks;
+        tracks.addTrack(TrackType::Video);
+        tracks.addTrack(TrackType::Audio);
+        std::set<QRgb> colors;
+        for (const auto& track : tracks.data.tracks) {
+            if (!track.color.isValid() || !colors.insert(track.color.rgb()).second) return 95;
+        }
+        const int id = tracks.data.tracks.front().id;
+        const auto color = tracks.data.tracks.front().color;
+        tracks.moveTrack(id, int(tracks.data.tracks.size()) - 1);
+        auto saved = ProjectData::fromJson(tracks.data.toJson());
+        if (saved.tracks.back().id != id || saved.tracks.back().color != color) return 96;
+        for (auto& track : saved.tracks) track.color = QColor();
+        const auto legacyTracks = ProjectData::fromJson(saved.toJson());
+        if (!legacyTracks.tracks.front().color.isValid() ||
+            legacyTracks.tracks.front().color == legacyTracks.tracks[1].color) return 97;
+    }
     auto smoothing=d.data.toJson();
     smoothing.remove("smoothGaps");
     if(d.data.smoothGaps || ProjectData::fromJson(smoothing).smoothGaps) return 69;
