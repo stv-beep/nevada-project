@@ -7,8 +7,17 @@ struct AVFormatContext;
 struct AVCodecContext;
 struct AVFrame;
 struct AVPacket;
+struct AVCodecParameters;
 struct SwsContext;
 struct AVBufferRef;
+
+struct VideoOrientation {
+    int clockwise = 0;
+    bool mirror = false;
+    bool swapsAxes() const { return clockwise == 90 || clockwise == 270; }
+    bool isIdentity() const { return clockwise == 0 && !mirror; }
+    static VideoOrientation fromCodec(const AVCodecParameters* parameters);
+};
 
 // Sequential-friendly FFmpeg video decoder with seeking and optional
 // hardware decoding (D3D11VA works on NVIDIA, AMD and Intel).
@@ -63,6 +72,7 @@ private:
     AVPacket* m_pkt = nullptr;
     SwsContext* m_sws = nullptr;
     int m_stream = -1;
+    VideoOrientation m_orientation;
     bool m_hwActive = false;
     bool m_eof = false;
     bool m_hasCur = false;

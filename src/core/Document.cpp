@@ -94,6 +94,11 @@ void Document::selectWithGroup(int eventId, bool additive) {
 
 void Document::addTrack(TrackType type) {
     checkpoint(type == TrackType::Video ? "Insert Video Track" : "Insert Audio Track");
+    selectedTrackId = createTrack(type);
+    commit();
+}
+
+int Document::createTrack(TrackType type) {
     Track t;
     t.id = data.newId();
     t.type = type;
@@ -107,8 +112,7 @@ void Document::addTrack(TrackType type) {
     } else {
         data.tracks.push_back(t);
     }
-    selectedTrackId = t.id;
-    commit();
+    return t.id;
 }
 
 void Document::moveTrack(int id,int destination) {
@@ -135,54 +139,101 @@ void Document::deleteSelectedTrack() {
     commit();
 }
 
-int Document::addMediaToTimeline(int mediaId, Time at, int preferredTrackId) {
+int Document::addMediaToTimeline(int mediaId, Time at, int preferredTrackId, bool newTracks) {
     const MediaInfo* m = data.findMedia(mediaId);
     if (!m) return 0;
-    MediaInfo media = *m;
     checkpoint("Add Media");
     deselectAll();
+    const int group = insertMedia(*m, at, preferredTrackId, newTracks, true);
+    commit();
+    return group;
+}
+
+void Document::addMediaToTimeline(const QList<int>& mediaIds, Time at, int track, bool newTracks) {
+    std::vector<const MediaInfo*> media;
+    media.reserve(mediaIds.size());
+    for (const int id : mediaIds)
+        if (const auto* item = data.findMedia(id)) media.push_back(item);
+    if (media.empty()) return;
+    checkpoint("Add Media");
+    deselectAll();
+    for (size_t i = 0; i < media.size(); ++i) {
+        insertMedia(*media[i], at, track, newTracks, i + 1 == media.size());
+        at = mediaEnd(*media[i], at);
+    }
+    commit();
+}
+
+void Document::importMedia(std::vector<MediaInfo> media, Time at, int track, ImportTarget target) {
+    if (media.empty()) return;
+    const bool sequence = target == ImportTarget::Timelapse;
+    const bool insert = at >= 0;
+    checkpoint(sequence ? Ui::text("Importar secuencia de fotos") : Ui::text("Importar"));
+    if (insert) deselectAll();
+    if (sequence) {
+        track = createTrack(TrackType::Video);
+        selectedTrackId = track;
+    }
+    if (media.size() > 1) data.media.reserve(data.media.size() + media.size());
+    for (auto& item : media) {
+        item.id = data.newId();
+        if (insert) {
+            insertMedia(item, at, track, target == ImportTarget::NewTracks, &item == &media.back());
+            at = mediaEnd(item, at);
+        }
+        data.media.push_back(std::move(item));
+    }
+    commit();
+}
+
+Time Document::mediaEnd(const MediaInfo& media, Time at) const {
+    const Time start = snap(at);
+    if (media.isImage) {
+        const auto frames = stillFrames > 0 ? stillFrames : std::max<int64_t>(1, timeToFrame(snap(5 * kSecond), data.fps));
+        return frameToTime(timeToFrame(start, data.fps) + frames, data.fps);
+    }
+    return start + std::max(frameTime(), snap(media.duration));
+}
+
+int Document::insertMedia(const MediaInfo& media, Time at, int preferredTrackId, bool newTracks, bool select) {
     auto findTrack = [&](TrackType type) -> Track* {
-        Track* pref = data.findTrack(preferredTrackId);
-        if (pref && pref->type == type) return pref;
-        for (auto& t : data.tracks)
-            if (t.type == type) return &t;
-        Track t;
-        t.id = data.newId();
-        t.type = type;
-        t.name = type == TrackType::Video ? "Video 1" : "Audio 1";
-        if (type == TrackType::Video) data.tracks.insert(data.tracks.begin(), t);
-        else data.tracks.push_back(t);
-        return data.findTrack(t.id);
+        if (!newTracks) {
+            Track* pref = data.findTrack(preferredTrackId);
+            if (pref && pref->type == type) return pref;
+            for (auto& t : data.tracks)
+                if (t.type == type) return &t;
+        }
+        return data.findTrack(createTrack(type));
     };
-    Time len = media.isImage ? 5 * kSecond : media.duration;
-    len = std::max(frameTime(), snap(len));
     at = snap(at);
+    const Time len = mediaEnd(media, at) - at;
     int group = (media.hasVideo && media.hasAudio) ? data.newId() : 0;
     if (media.hasVideo) {
         Track* vt = findTrack(TrackType::Video);
         Event e;
         e.id = data.newId();
-        e.mediaId = mediaId;
+        e.mediaId = media.id;
         e.start = at;
         e.length = len;
         e.groupId = group;
-        e.selected = true;
-        data.activeEventId = e.id;
+        e.selected = select;
+        if (select) data.activeEventId = e.id;
+        if (newTracks) selectedTrackId = vt->id;
         vt->events.push_back(e);
     }
     if (media.hasAudio && !media.isImage) {
         Track* atr = findTrack(TrackType::Audio);
         Event e;
         e.id = data.newId();
-        e.mediaId = mediaId;
+        e.mediaId = media.id;
         e.start = at;
         e.length = len;
         e.groupId = group;
-        e.selected = true;
-        if (!media.hasVideo || preferredTrackId == atr->id) data.activeEventId = e.id;
+        e.selected = select;
+        if (select && (!media.hasVideo || preferredTrackId == atr->id)) data.activeEventId = e.id;
+        if (newTracks && !media.hasVideo) selectedTrackId = atr->id;
         atr->events.push_back(e);
     }
-    commit();
     return group;
 }
 
@@ -261,6 +312,86 @@ void Document::splitAtCursor() {
         for (auto& a : added) t.events.push_back(a);
     }
     commit();
+}
+
+std::optional<Document::MulticamSelection> Document::multicamSelection() const {
+    MulticamSelection result;
+    result.end = data.duration();
+    const bool solo = std::any_of(data.tracks.begin(), data.tracks.end(),
+        [](const Track& track) { return track.type == TrackType::Video && track.solo; });
+    for (const auto& track : data.tracks) {
+        if (track.type != TrackType::Video) continue;
+        const Event* selected = nullptr;
+        for (const auto& event : track.events) {
+            if (!event.selected) continue;
+            const auto* media = data.findMedia(event.mediaId);
+            if (selected || event.title || !media || !media->hasVideo || media->isImage ||
+                track.mute || (solo && !track.solo)) return std::nullopt;
+            selected = &event;
+        }
+        if (!selected) continue;
+        result.events.push_back(selected->id);
+        result.start = std::max(result.start, selected->start);
+        result.end = std::min(result.end, selected->end());
+    }
+    if (result.events.size() < 2 || result.events.size() > 3) return std::nullopt;
+    auto first = timeToFrame(result.start, data.fps);
+    if (frameToTime(first, data.fps) < result.start) ++first;
+    result.start = frameToTime(first, data.fps);
+    if (result.start >= result.end) return std::nullopt;
+    for (const auto& track : data.tracks) {
+        if (track.type != TrackType::Video) continue;
+        const bool camera = std::any_of(track.events.begin(), track.events.end(),
+            [](const Event& event) { return event.selected; });
+        if (camera && std::any_of(track.events.begin(), track.events.end(), [&](const Event& event) {
+                return !event.selected && !event.title && event.start < result.end && result.start < event.end();
+            })) return std::nullopt;
+    }
+    return result;
+}
+
+bool Document::applyMulticamCuts(const MulticamCuts& cuts) {
+    const auto selection = multicamSelection();
+    if (!selection || cuts.empty() || cuts.begin()->first != selection->start) return false;
+    for (const auto& [at, camera] : cuts)
+        if (at >= selection->end || snap(at) != at ||
+            camera < 0 || size_t(camera) >= selection->events.size()) return false;
+
+    checkpoint(Ui::text("Cortes multicámara"));
+    for (const int id : selection->events) {
+        Track* track = nullptr;
+        const Event source = *findEvent(id, &track);
+        std::vector<std::pair<Time, Time>> ranges;
+        const auto append = [&](Time start, Time end) {
+            if (start >= end) return;
+            if (!ranges.empty() && ranges.back().second == start) ranges.back().second = end;
+            else ranges.emplace_back(start, end);
+        };
+        append(source.start, selection->start);
+        for (auto cut = cuts.begin(); cut != cuts.end(); ++cut) {
+            const auto next = std::next(cut);
+            if (selection->events[cut->second] == id)
+                append(cut->first, next == cuts.end() ? selection->end : next->first);
+        }
+        append(selection->end, source.end());
+        if (ranges.size() == 1 && ranges.front() == std::make_pair(source.start, source.end())) continue;
+        track->events.erase(std::find_if(track->events.begin(), track->events.end(),
+            [id](const Event& event) { return event.id == id; }));
+        for (const auto& [start, end] : ranges) {
+            Event piece = source;
+            piece.id = data.newId();
+            piece.start = start;
+            piece.offset += start - source.start;
+            piece.length = end - start;
+            piece.fadeIn = start == source.start ? std::min(source.fadeIn, piece.length) : 0;
+            piece.fadeOut = end == source.end() ? std::min(source.fadeOut, piece.length) : 0;
+            if (start < selection->end && selection->start < end) piece.groupId = 0;
+            track->events.push_back(std::move(piece));
+        }
+    }
+    deselectAll();
+    commit();
+    return true;
 }
 
 void Document::rippleAfter(const std::vector<std::pair<int, Time>>& cuts) {
@@ -400,6 +531,25 @@ void Document::setTrackVolumeDb(int id, double db) {
 bool Document::supportsClipColor(const Event& event) const {
     const auto* media = data.findMedia(event.mediaId);
     return !event.title && media && media->hasVideo;
+}
+
+void Document::setTrackColor(int id, QColor color, int linkedGroup) {
+    const auto* source = data.findTrack(id);
+    if (!source || !color.isValid()) return;
+    color.setAlpha(255);
+    std::vector<Track*> changedTracks;
+    for (auto& track : data.tracks) {
+        if (track.color == color) continue;
+        const bool linked = linkedGroup && track.type != source->type &&
+            std::any_of(track.events.begin(), track.events.end(), [linkedGroup](const Event& event) {
+                return event.groupId == linkedGroup;
+            });
+        if (track.id == id || linked) changedTracks.push_back(&track);
+    }
+    if (changedTracks.empty()) return;
+    checkpoint(Ui::text("Color de pista"));
+    for (auto* track : changedTracks) track->color = color;
+    commit();
 }
 
 void Document::copyClipColor(int id) {

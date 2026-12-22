@@ -49,9 +49,9 @@ Framing Event::framingAt(Time source) const {
 QString MediaInfo::fileName() const { return QFileInfo(path).fileName(); }
 
 const MediaInfo* ProjectData::findMedia(int id) const {
-    for (const auto& m : media)
-        if (m.id == id) return &m;
-    return nullptr;
+    const auto it = std::lower_bound(media.begin(), media.end(), id,
+        [](const MediaInfo& medium, int key) { return medium.id < key; });
+    return it != media.end() && it->id == id ? &*it : nullptr;
 }
 
 Track* ProjectData::findTrack(int id) {
@@ -143,7 +143,8 @@ QJsonObject ProjectData::toJson() const {
                 QJsonArray keys;
                 for(const auto& key:e.pan){
                     QJsonArray row{t2j(key.first)};
-                    for(double v:key.second.values) row.append(v);
+                    for(int i=0;i<Framing::Rotation;++i) row.append(key.second.values[i]);
+                    if (key.second.values[Framing::Rotation]!=0) row.append(key.second.values[Framing::Rotation]);
                     keys.append(row);
                 }
                 k["panCrop"]=keys;
@@ -183,6 +184,8 @@ ProjectData ProjectData::fromJson(const QJsonObject& o) {
         m.path = v.toObject()["path"].toString();
         p.media.push_back(m);  // metadata is re-probed by the caller
     }
+    std::stable_sort(p.media.begin(), p.media.end(),
+        [](const MediaInfo& left, const MediaInfo& right) { return left.id < right.id; });
     for (const auto& v : o["tracks"].toArray()) {
         QJsonObject j = v.toObject();
         Track t;
@@ -214,9 +217,9 @@ ProjectData ProjectData::fromJson(const QJsonObject& o) {
                        std::clamp(color["temperature"].toInt(), -100, 100)};
             for(const auto& key:k["panCrop"].toArray()){
                 auto row=key.toArray();
-                if(row.size()!=Framing::Count+1 || !row.at(0).isDouble()) continue;
+                if((row.size()!=Framing::Count && row.size()!=Framing::Count+1) || !row.at(0).isDouble()) continue;
                 Framing f;
-                for(int i=0;i<Framing::Count;++i)
+                for(int i=0;i<row.size()-1;++i)
                     f.values[i]=std::clamp(row.at(i+1).toDouble(f.values[i]),Framing::minimum(i),Framing::maximum(i));
                 double time=row.at(0).toDouble();
                 if(time>=0 && time<9e18) e.pan[Time(time)]=f;
@@ -224,7 +227,9 @@ ProjectData ProjectData::fromJson(const QJsonObject& o) {
             e.groupId = k["group"].toInt();
             t.events.push_back(e);
         }
-        p.tracks.push_back(t);
+        std::stable_sort(t.events.begin(), t.events.end(),
+            [](const Event& left, const Event& right) { return left.start < right.start; });
+        p.tracks.push_back(std::move(t));
     }
     for (const auto& v : o["markers"].toArray()) {
         Marker m;

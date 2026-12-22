@@ -7,11 +7,13 @@
 namespace {
 class Canvas : public QWidget {
     QPoint last;
+    bool rotating = false;
 public:
     QImage frame;
     QRect fit;
     Framing framing;
     std::function<void(QPoint)> shift;
+    std::function<void(double)> rotate;
     std::function<void(double)> zoom;
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
@@ -21,10 +23,22 @@ public:
             p.drawText(rect(),Qt::AlignCenter,Ui::text("Fotograma no disponible"));
         } else drawFramed(p,frame,size(),fit,framing);
     }
-    void mousePressEvent(QMouseEvent* e) override { last=e->pos(); }
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() != Qt::LeftButton) return;
+        last = e->pos();
+        rotating = e->modifiers().testFlag(Qt::ControlModifier);
+        setCursor(rotating ? Qt::SizeHorCursor : Qt::ClosedHandCursor);
+    }
     void mouseMoveEvent(QMouseEvent* e) override {
-        if(e->buttons()&Qt::LeftButton) shift(e->pos()-last);
-        last=e->pos();
+        if (!e->buttons().testFlag(Qt::LeftButton)) return;
+        const auto delta = e->pos() - last;
+        if (rotating) {
+            if (delta.x()) rotate(delta.x());
+        } else if (!delta.isNull()) shift(delta);
+        last = e->pos();
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if (e->button() == Qt::LeftButton) setCursor(Qt::OpenHandCursor);
     }
     void wheelEvent(QWheelEvent* e) override { zoom(e->angleDelta().y()/24.); }
 };
@@ -45,29 +59,31 @@ void editPanCrop(QWidget* parent,Document& doc,int id,QString proxy){
     auto body=new QHBoxLayout;
     layout->addLayout(body);
     auto view=new Canvas;
+    view->setObjectName("panCanvas");
     view->setFixedSize(QSize(doc.data.width,doc.data.height).scaled(640,360,Qt::KeepAspectRatio));
-    view->fit=fitRect(media.width,media.height,view->width(),view->height(),doc.data.fillFrame);
     const auto decode=fitRect(media.width,media.height,960,540);
     view->setCursor(Qt::OpenHandCursor);
     body->addWidget(view);
     auto form=new QFormLayout;
     body->addLayout(form);
     using F=Framing;
-    const QStringList names={"Zoom",Ui::text("Posición X"),Ui::text("Posición Y"),Ui::text("Izquierda"),Ui::text("Derecha"),Ui::text("Arriba"),Ui::text("Abajo")};
+    const QStringList names={"Zoom",Ui::text("Posición X"),Ui::text("Posición Y"),Ui::text("Izquierda"),Ui::text("Derecha"),
+                             Ui::text("Arriba"),Ui::text("Abajo"),Ui::text("Rotación")};
     QDoubleSpinBox* fields[F::Count];
-    for(int i=0;i<F::Count;++i){
+    for(int i:{F::Zoom,F::X,F::Y,F::Rotation,F::Left,F::Right,F::Top,F::Bottom}){
         if(i==F::Left) form->addRow(new QLabel(Ui::text("Recortar bordes")));
         auto field=fields[i]=new QDoubleSpinBox;
         field->setObjectName("panField"+QString::number(i));
         field->setRange(F::minimum(i),F::maximum(i));
-        field->setSuffix(" %");
+        field->setSuffix(i==F::Rotation ? "°" : " %");
+        if(i==F::Rotation) field->setSingleStep(5);
         field->setDecimals(2);
         field->setKeyboardTracking(false);
         form->addRow(names[i],field);
     }
     auto clear=new QPushButton(Ui::text("Restablecer todo"));
     form->addRow(clear);
-    layout->addWidget(new QLabel(Ui::text("Arrastra la imagen para moverla y usa la rueda para ampliar. Cada cambio crea o actualiza una clave.")));
+    layout->addWidget(new QLabel(Ui::text("Arrastra para mover · Ctrl + arrastra a los lados para girar · Rueda para ampliar")));
     auto row=new QHBoxLayout;
     layout->addLayout(row);
     auto timecode=new QLabel;
@@ -101,6 +117,8 @@ void editPanCrop(QWidget* parent,Document& doc,int id,QString proxy){
     auto refresh=[&]{
         auto t=at();
         view->framing=clip.framingAt(t);
+        view->fit=fitRect(media.width,media.height,view->width(),view->height(),doc.data.fillFrame,
+                          view->framing.values[F::Rotation]);
         view->update();
         for(int i=0;i<F::Count;++i){
             QSignalBlocker block(fields[i]);
@@ -134,6 +152,7 @@ void editPanCrop(QWidget* parent,Document& doc,int id,QString proxy){
         refresh();
     };
     view->zoom=[&](double delta){ change(F::Zoom,view->framing.values[F::Zoom]+delta); };
+    view->rotate=[&](double delta){ change(F::Rotation,view->framing.values[F::Rotation]+delta); };
     for(int i=0;i<F::Count;++i)
         QObject::connect(fields[i],qOverload<double>(&QDoubleSpinBox::valueChanged),&dialog,[&,i](double v){change(i,v);});
     QObject::connect(add,&QPushButton::clicked,&dialog,[&]{clip.pan[at()]=view->framing;refresh();});

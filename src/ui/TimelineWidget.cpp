@@ -277,6 +277,18 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
                     p.drawText(badge,Qt::AlignCenter,label);
                 }
             }
+            if (video && m && m->hasVideo && !ev.title) {
+                const auto button = panCropButton(tr, current, y);
+                if (!button.isEmpty()) {
+                    p.setPen(QPen(QColor(220,230,245,135)));
+                    p.setBrush(ev.id==panCropPressed ? Theme::accent() : QColor(27,30,37,225));
+                    p.drawRoundedRect(button, 4, 4);
+                    p.setPen(QPen(Theme::text(), 1.4, Qt::SolidLine, Qt::RoundCap));
+                    const auto center = button.center();
+                    p.drawPolyline(QPolygon({center+QPoint(-5,-6), center+QPoint(-5,2), center+QPoint(3,2)}));
+                    p.drawPolyline(QPolygon({center+QPoint(-2,-3), center+QPoint(6,-3), center+QPoint(6,5)}));
+                }
+            }
             p.restore();
         }
         p.restore();
@@ -324,6 +336,16 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
         p.fillRect(0,line-1,width(),3,QColor("#67baff"));
         p.fillRect(0,line-4,9,9,QColor("#67baff"));
     }
+    if (newTrackDrop) {
+        const QString label = Ui::text("+ Soltar en pista nueva");
+        const int badgeWidth = fontMetrics().horizontalAdvance(label) + 20;
+        const QPoint pos(std::clamp(newTrackDrop->x() + 12, head, width() - badgeWidth),
+                         std::clamp(newTrackDrop->y() - 29, ruler, height() - 24));
+        const QRect badge(pos, QSize(badgeWidth, 24));
+        p.fillRect(badge, QColor("#205380"));
+        p.setPen(Qt::white);
+        p.drawText(badge, Qt::AlignCenter, label);
+    }
 }
 
 std::optional<TimelineWidget::Handle> TimelineWidget::handleAt(QPoint point){
@@ -356,6 +378,33 @@ Event* TimelineWidget::eventAt(QPoint point){
     return nullptr;
 }
 
+QRect TimelineWidget::panCropButton(const Track& track, const Event& event, int trackY) const {
+    const int left = std::max(head, x(event.start));
+    int right = std::min(width(), x(event.end()));
+    auto next = std::upper_bound(track.events.begin(), track.events.end(), event.start,
+        [](Time at, const Event& candidate) { return at < candidate.start; });
+    if (next != track.events.end() && next->id == event.id) ++next;
+    if (next != track.events.end() && next->start < event.end()) right = std::min(right, x(next->start));
+    if (right-left<62) return {};
+    return QRect(right-30, trackY+row-30, 22, 21);
+}
+
+int TimelineWidget::panCropHit(QPoint point) {
+    const auto* track = trackAt(point.y());
+    if (!track || track->type != TrackType::Video) return 0;
+    const auto* event = eventAt(point);
+    if (!event || event->title) return 0;
+    const auto* media = d.data.findMedia(event->mediaId);
+    const int y = point.y() - (point.y()-ruler)%row;
+    return media && media->hasVideo && panCropButton(*track, *event, y).contains(point) ? event->id : 0;
+}
+
+void TimelineWidget::openPanCrop(int id) {
+    const auto* clip = d.findEvent(id);
+    const auto* media = clip ? d.data.findMedia(clip->mediaId) : nullptr;
+    if (media && media->hasVideo) editPanCrop(this, d, id, proxyPath ? proxyPath(media->path) : QString());
+}
+
 Event* TimelineWidget::gainAt(QPoint point){
     auto ev=eventAt(point);
     if(!ev || x(ev->end())-x(ev->start)<=16) return nullptr;
@@ -384,7 +433,7 @@ void TimelineWidget::dragTrackVolume(int x) {
 }
 
 void TimelineWidget::mousePressEvent(QMouseEvent* e){
-    if(gainDrag || volumeTrackId) return;
+    if(gainDrag || volumeTrackId || panCropPressed) return;
     zoomTimer.stop();
     if(e->button()==Qt::MiddleButton){
         panning=true;
@@ -435,6 +484,11 @@ void TimelineWidget::mousePressEvent(QMouseEvent* e){
         return;
     }
     if(!(e->modifiers()&Qt::ControlModifier)){
+        if (const int id = panCropHit(e->pos())) {
+            panCropPressed = id;
+            update();
+            return;
+        }
         auto handle=handleAt(e->pos());
         if(handle){
             d.selectWithGroup(handle->id,false);
@@ -474,6 +528,7 @@ void TimelineWidget::mousePressEvent(QMouseEvent* e){
 }
 
 void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
+    if (panCropPressed) return;
     if (volumeTrackId) {
         if (e->buttons().testFlag(Qt::LeftButton) && (draggedVolumeDb || e->x() != origin.x()))
             dragTrackVolume(e->x());
@@ -545,6 +600,11 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
             setToolTip(button?(e->x()<45?Ui::text("Silenciar"):"Solo"):Ui::text("Arrastra para cambiar el orden · Clic derecho para ver opciones"));
             return;
         }
+        if (panCropHit(e->pos())) {
+            setCursor(Qt::PointingHandCursor);
+            setToolTip("Pan/Crop…");
+            return;
+        }
         auto handle=handleAt(e->pos());
         if(!handle){
             if(auto ev=gainAt(e->pos())){
@@ -582,6 +642,13 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* e){
 
 void TimelineWidget::mouseReleaseEvent(QMouseEvent* e){
     unsetCursor();
+    if (panCropPressed && e->button()==Qt::LeftButton) {
+        const int id = panCropPressed;
+        panCropPressed = 0;
+        update();
+        if (panCropHit(e->pos()) == id) openPanCrop(id);
+        return;
+    }
     if (volumeTrackId) {
         if (e->button() != Qt::LeftButton) return;
         if (draggedVolumeDb || e->x() != origin.x()) dragTrackVolume(e->x());
@@ -667,7 +734,7 @@ void TimelineWidget::addTitle(Time at,int track){
 }
 
 void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
-    if(headerId || moving || drag || gainDrag || volumeTrackId || scrubbing) return;
+    if(headerId || moving || drag || gainDrag || volumeTrackId || panCropPressed || scrubbing) return;
     pause();
     auto track=trackAt(e->y());
     int index=track?int(track-d.data.tracks.data()):-1;
@@ -704,11 +771,7 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
                 connect(paste, &QAction::triggered, this, [this, id] { d.pasteClipColor(id); });
             }
             auto pan=menu.addAction("Pan/Crop…");
-            connect(pan,&QAction::triggered,this,[this,id]{
-                auto ev=d.findEvent(id);
-                auto media=ev?d.data.findMedia(ev->mediaId):nullptr;
-                if(media) editPanCrop(this,d,id,proxyPath?proxyPath(media->path):QString());
-            });
+            connect(pan,&QAction::triggered,this,[this,id]{openPanCrop(id);});
         }
         QString label=video?Ui::text("Opacidad del clip"):Ui::text("Volumen del clip");
         auto adjust=menu.addAction(label+"…");
@@ -722,6 +785,19 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
         auto reset=menu.addAction(video?Ui::text("Restablecer opacidad"):Ui::text("Restablecer volumen"));
         reset->setEnabled(ev->gain!=1.);
         connect(reset,&QAction::triggered,this,[this,id]{d.setEventGain(id,1.);});
+        if (ev->groupId && std::any_of(d.data.tracks.begin(), d.data.tracks.end(), [&](const Track& other) {
+            return other.type != track->type &&
+                std::any_of(other.events.begin(), other.events.end(), [&](const Event& clip) {
+                    return clip.groupId == ev->groupId;
+                });
+        })) {
+            auto* match = menu.addAction(Ui::text("Igualar color de pistas enlazadas"));
+            connect(match, &QAction::triggered, this, [this, id] {
+                Track* source = nullptr;
+                if (const auto* clip = d.findEvent(id, &source))
+                    d.setTrackColor(source->id, source->color, clip->groupId);
+            });
+        }
         menu.addSeparator();
     }
     auto add=[&](QString label,TrackType type){
@@ -736,6 +812,12 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* e){
     if(track){
         menu.addSeparator();
         int id=track->id;
+        auto* color = menu.addAction(Ui::text("Color de pista") + "…");
+        connect(color, &QAction::triggered, this, [this, id] {
+            const auto* selected = d.data.findTrack(id);
+            if (!selected) return;
+            d.setTrackColor(id, QColorDialog::getColor(selected->color, this, Ui::text("Color de pista")));
+        });
         if (track->type == TrackType::Audio) {
             auto volume = menu.addAction(Ui::text("Volumen de pista") + "…");
             connect(volume, &QAction::triggered, this, [this, id] { editTrackVolume(id); });
@@ -813,6 +895,7 @@ void TimelineWidget::setRenderPosition(std::optional<Time> position){
 
 void TimelineWidget::resetView(){
     zoomTimer.stop();
+    panCropPressed = 0;
     volumeTrackId = 0;
     draggedVolumeDb.reset();
     scroll=0;
@@ -846,22 +929,39 @@ void TimelineWidget::wheelEvent(QWheelEvent* e){
 }
 void TimelineWidget::dragEnterEvent(QDragEnterEvent* e){
     if(e->mimeData()->hasUrls()||e->mimeData()->hasFormat(MediaPoolWidget::mimeType()))
-        e->acceptProposedAction();
+        dragMoveEvent(e);
+}
+bool TimelineWidget::dropOnNewTrack(const QDropEvent& event) {
+    return event.keyboardModifiers().testFlag(Qt::ShiftModifier) ||
+        (event.pos().y() >= ruler && !trackAt(event.pos().y()));
+}
+void TimelineWidget::dragMoveEvent(QDragMoveEvent* e) {
+    newTrackDrop = dropOnNewTrack(*e) ? std::optional<QPoint>(e->pos()) : std::nullopt;
+    e->setDropAction(Qt::CopyAction);
+    e->accept();
+    update();
+}
+void TimelineWidget::dragLeaveEvent(QDragLeaveEvent* e) {
+    newTrackDrop.reset();
+    e->accept();
+    update();
 }
 void TimelineWidget::dropEvent(QDropEvent* e){
+    newTrackDrop.reset();
+    const bool newTracks = dropOnNewTrack(*e);
     pause();
     Time at=timeAt(e->pos().x());
     auto tr=trackAt(e->pos().y());
     int id=tr?tr->id:0;
     QStringList paths;
     for(auto url:e->mimeData()->urls()) if(url.isLocalFile()) paths<<url.toLocalFile();
-    if(!paths.empty()) importFiles(paths,at,id);
-    for(auto part:e->mimeData()->data(MediaPoolWidget::mimeType()).split(',')){
-        auto m=d.data.findMedia(part.toInt());
-        if(!m) continue;
-        d.addMediaToTimeline(m->id,at,id);
-        at+=m->isImage?5*kSecond:d.snap(m->duration);
-    }
+    if(!paths.empty()) importFiles(paths,at,id,newTracks);
+    QList<int> media;
+    for (const auto& part : e->mimeData()->data(MediaPoolWidget::mimeType()).split(','))
+        if (const int mediaId = part.toInt()) media.push_back(mediaId);
+    d.addMediaToTimeline(media, at, id, newTracks);
+    if (newTracks) showTrack(d.selectedTrackId);
+    update();
     e->setDropAction(Qt::CopyAction);
     e->accept();
 }

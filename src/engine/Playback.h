@@ -14,7 +14,7 @@
 class PlaybackEngine : public QObject {
     Q_OBJECT
 public:
-    explicit PlaybackEngine(QObject* parent = nullptr);
+    explicit PlaybackEngine(QObject* parent = nullptr, std::vector<ProjectSnapshot> cameraViews = {});
     ~PlaybackEngine() override;
 
     void setProject(ProjectSnapshot p);
@@ -47,6 +47,7 @@ private:
     bool m_hw = true;
 
     ProjectSnapshot m_project;
+    const std::vector<ProjectSnapshot> m_cameraViews;
     int m_pw = 960, m_ph = 540;
     Time m_requested = -1;
     bool m_dirty = false, m_reset = false;

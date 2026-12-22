@@ -2,16 +2,34 @@
 #include <algorithm>
 #include "media/Blend.h"
 #include <QElapsedTimer>
+#include <QTransform>
+#include <cmath>
+#include <cstring>
 
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/display.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 }
 
+VideoOrientation VideoOrientation::fromCodec(const AVCodecParameters* parameters) {
+    const auto* side = av_packet_side_data_get(parameters->coded_side_data, parameters->nb_coded_side_data,
+                                               AV_PKT_DATA_DISPLAYMATRIX);
+    int32_t matrix[9];
+    if (!side || side->size < sizeof(matrix)) return {};
+    std::memcpy(matrix, side->data, sizeof(matrix));
+    const bool mirror = double(matrix[0]) * matrix[4] < double(matrix[1]) * matrix[3];
+    if (mirror) av_display_matrix_flip(matrix, 1, 0);
+    const double clockwise = -av_display_rotation_get(matrix);
+    if (!std::isfinite(clockwise)) return {};
+    const int turns = int(std::round(clockwise / 90.0));
+    if (std::abs(clockwise - turns * 90.0) > 1.0) return {};
+    return {((turns + 4) % 4) * 90, mirror};
+}
 
 static enum AVPixelFormat getHwFormat(AVCodecContext* ctx, const enum AVPixelFormat* fmts) {
     for (const enum AVPixelFormat* p = fmts; *p != AV_PIX_FMT_NONE; ++p)
@@ -40,12 +58,13 @@ void VideoDecoder::close() {
     av_buffer_unref(&m_hwDevice);
     if (m_fmt) avformat_close_input(&m_fmt);
     m_stream = -1;
+    m_orientation = {};
     m_hasCur = false;
     m_hwActive = false;
 }
 
-int VideoDecoder::width() const { return m_ctx ? m_ctx->width : 0; }
-int VideoDecoder::height() const { return m_ctx ? m_ctx->height : 0; }
+int VideoDecoder::width() const { return m_ctx ? (m_orientation.swapsAxes() ? m_ctx->height : m_ctx->width) : 0; }
+int VideoDecoder::height() const { return m_ctx ? (m_orientation.swapsAxes() ? m_ctx->width : m_ctx->height) : 0; }
 
 bool VideoDecoder::open(const QString& path, bool hwAccel, int threads) {
     close();
@@ -56,6 +75,7 @@ bool VideoDecoder::open(const QString& path, bool hwAccel, int threads) {
     m_stream = av_find_best_stream(m_fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
     if (m_stream < 0 || !codec) { close(); return false; }
     AVStream* st = m_fmt->streams[m_stream];
+    m_orientation = VideoOrientation::fromCodec(st->codecpar);
     // discard everything we don't decode (saves demux work on multi-stream files)
     for (unsigned i = 0; i < m_fmt->nb_streams; ++i)
         if (int(i) != m_stream) m_fmt->streams[i]->discard = AVDISCARD_ALL;
@@ -300,6 +320,7 @@ QImage VideoDecoder::frameAt(Time t, int w, int h, qint64* decodeNs) {
     AVFrame* f = decodedFrameAt(t);
     if (decodeNs) *decodeNs += timer.nsecsElapsed();
     if (!f || w <= 0 || h <= 0) return QImage();
+    if (m_orientation.swapsAxes()) std::swap(w, h);
     if (f->format==AV_PIX_FMT_NV12 && f->width==3840 && f->height==2160 && w<=960 && h<=540)
         f=quarterNV12(f);
     QImage img(w, h, QImage::Format_ARGB32);
@@ -311,5 +332,11 @@ QImage VideoDecoder::frameAt(Time t, int w, int h, qint64* decodeNs) {
     dst.data[0] = img.bits();
     dst.linesize[0] = int(img.bytesPerLine());
     if (!scaleInto(f, &dst)) return QImage();
+    if (!m_orientation.isIdentity()) {
+        QTransform rotation;
+        rotation.rotate(m_orientation.clockwise);
+        const QTransform mirror = QTransform::fromScale(m_orientation.mirror ? -1 : 1, 1);
+        return img.transformed(rotation * mirror);
+    }
     return img;
 }

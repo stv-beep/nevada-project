@@ -19,6 +19,7 @@ struct MediaInfo {
     bool hasVideo = false;
     bool hasAudio = false;
     bool isImage = false;
+    bool hasVideoOrientation = false;
     Time duration = 0;
     int width = 0, height = 0;
     Rational fps{0, 1};
@@ -28,12 +29,12 @@ struct MediaInfo {
     QString fileName() const;
 };
 
-// Percentages: zoom, frame-relative displacement and source margins.
+// Percentages for zoom, position and margins. Rotation is in clockwise degrees.
 struct Framing {
-    enum Field { Zoom, X, Y, Left, Right, Top, Bottom, Count };
-    std::array<double,Count> values{100,0,0,0,0,0,0};
-    static double minimum(int i) { return i==Zoom?10:(i==X || i==Y)?-400:0; }
-    static double maximum(int i) { return i==Zoom?800:(i==X || i==Y)?400:49; }
+    enum Field { Zoom, X, Y, Left, Right, Top, Bottom, Rotation, Count };
+    std::array<double,Count> values{100,0,0,0,0,0,0,0};
+    static double minimum(int i) { return i==Rotation?-360:i==Zoom?10:(i==X || i==Y)?-400:0; }
+    static double maximum(int i) { return i==Rotation?360:i==Zoom?800:(i==X || i==Y)?400:49; }
     bool operator==(const Framing& other) const { return values==other.values; }
 };
 using PanKeys = std::map<Time,Framing>;
@@ -114,7 +115,7 @@ struct ProjectData {
     int height = 1080;
     Rational fps{60, 1};
     int sampleRate = 48000;
-    std::vector<MediaInfo> media;
+    std::vector<MediaInfo> media; // Sorted by ID, with new media appended as IDs are assigned.
     std::vector<Track> tracks;
     std::vector<Marker> markers;
     bool fillFrame = false;

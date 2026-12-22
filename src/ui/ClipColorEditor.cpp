@@ -69,8 +69,9 @@ void editClipColor(QWidget* parent, Document& doc, int id, const QString& proxy,
         QImage preview(canvas, QImage::Format_ARGB32_Premultiplied);
         preview.fill(Qt::black);
         QPainter painter(&preview);
-        drawFramed(painter, image, canvas, fitRect(media->width, media->height, canvas.width(), canvas.height(), fill),
-                   clip.framingAt(snapToFrame(sourceTime(), fps)));
+        const auto framing = clip.framingAt(snapToFrame(sourceTime(), fps));
+        drawFramed(painter, image, canvas, fitRect(media->width, media->height, canvas.width(), canvas.height(), fill,
+                                                  framing.values[Framing::Rotation]), framing);
         painter.end();
         view->setPixmap(QPixmap::fromImage(preview));
     };

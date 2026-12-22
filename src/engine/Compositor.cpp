@@ -10,8 +10,18 @@ extern "C" {
 #include <libavutil/frame.h>
 }
 
-QRect fitRect(int srcW, int srcH, int dstW, int dstH, bool fill) {
+QRect fitRect(int srcW, int srcH, int dstW, int dstH, bool fill, double rotation) {
     if (srcW <= 0 || srcH <= 0) return QRect(0, 0, dstW, dstH);
+    if (std::remainder(rotation, 360.0) != 0) {
+        QTransform turn;
+        turn.rotate(rotation);
+        const auto bounds = turn.mapRect(QRectF(0, 0, srcW, srcH));
+        const auto canvas = turn.inverted().mapRect(QRectF(0, 0, dstW, dstH));
+        const double scale = fill ? std::max(canvas.width()/srcW, canvas.height()/srcH)
+                                  : std::min(dstW/bounds.width(), dstH/bounds.height());
+        const int w = std::max(2, qRound(srcW * scale)), h = std::max(2, qRound(srcH * scale));
+        return QRect((dstW-w)/2, (dstH-h)/2, w, h);
+    }
     double sa = double(srcW) / srcH, da = double(dstW) / dstH;
     if (std::abs(sa-da)<0.01) return QRect(0, 0, dstW, dstH);
     if(fill){
@@ -30,7 +40,7 @@ QRect fitRect(int srcW, int srcH, int dstW, int dstH, bool fill) {
 }
 
 namespace {
-struct Placement { QRectF dest, visible; };
+struct Placement { QRectF dest, visible; QTransform turn; };
 
 Placement placement(QSize output,QRect fit,const Framing& framing){
     using F=Framing;
@@ -40,14 +50,21 @@ Placement placement(QSize output,QRect fit,const Framing& framing){
     dest.moveCenter(QPointF(output.width()*(.5+v[F::X]/100.),output.height()*(.5+v[F::Y]/100.)));
     auto visible=dest.adjusted(dest.width()*v[F::Left]/100.,dest.height()*v[F::Top]/100.,
                                -dest.width()*v[F::Right]/100.,-dest.height()*v[F::Bottom]/100.);
-    return {dest,visible};
+    QTransform turn;
+    if (std::remainder(v[F::Rotation], 360.0) != 0) {
+        turn.translate(dest.center().x(), dest.center().y());
+        turn.rotate(v[F::Rotation]);
+        turn.translate(-dest.center().x(), -dest.center().y());
+    }
+    return {dest,visible,turn};
 }
 }
 
 void drawFramed(QPainter& painter,const QImage& image,QSize output,QRect fit,const Framing& framing){
-    auto [dest,visible]=placement(output,fit,framing);
+    auto [dest,visible,turn]=placement(output,fit,framing);
     painter.save();
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    if (!turn.isIdentity()) painter.setWorldTransform(turn, true);
     painter.setClipRect(visible,Qt::IntersectClip);
     painter.drawImage(dest,image);
     painter.restore();
@@ -103,8 +120,10 @@ std::vector<Compositor::Layer> Compositor::layersAt(const ProjectData& p, Time t
     std::vector<Layer> layers;  // top-most first while collecting
     for (const auto& tr : p.tracks) {
         if (tr.type != TrackType::Video || tr.mute || (anySolo && !tr.solo)) continue;
-        auto top = std::find_if(tr.events.rbegin(), tr.events.rend(),
-            [t](const Event& e) { return e.start <= t && t < e.end(); });
+        const auto after = std::upper_bound(tr.events.begin(), tr.events.end(), t,
+            [](Time at, const Event& event) { return at < event.start; });
+        auto top = std::find_if(std::make_reverse_iterator(after), tr.events.rend(),
+            [t](const Event& e) { return t < e.end(); });
         if (top == tr.events.rend()) continue;
         auto addLayer = [&](const Event& e, double weight) {
             double alpha = std::clamp(e.gain * tr.level * eventFade(e,t) * weight, 0.0, 1.0);
@@ -116,14 +135,18 @@ std::vector<Compositor::Layer> Compositor::layersAt(const ProjectData& p, Time t
             }
             const MediaInfo* m = p.findMedia(e.mediaId);
             if (!m || !m->hasVideo || m->width <= 0) return false;
-            QRect rect = fitRect(m->width, m->height, w, h, p.fillFrame);
             auto framing=e.pan.empty()?Framing{}:e.framingAt(snapToFrame(e.offset+t-e.start,p.fps));
+            QRect rect = fitRect(m->width, m->height, w, h, p.fillFrame, framing.values[Framing::Rotation]);
             QRectF canvas(0,0,w,h);
-            QRectF visible=rect;
-            if(!(framing==Framing{})) visible=placement({w,h},rect,framing).visible;
-            if(!visible.intersects(canvas)) return false;
+            bool coversCanvas = rect.contains(QRect(0,0,w,h));
+            if(!(framing==Framing{})){
+                const auto placed = placement({w,h},rect,framing);
+                if (!placed.turn.mapRect(placed.visible).intersects(canvas)) return false;
+                // A rotated bounding box can cover the canvas while leaving corners exposed.
+                coversCanvas = placed.visible.contains(placed.turn.inverted().mapRect(canvas));
+            }
             layers.push_back({&e, m, alpha, framing, rect});
-            return !m->isImage && alpha >= 0.999 && visible.contains(canvas);
+            return !m->isImage && alpha >= 0.999 && coversCanvas;
         };
         // Text is a transparent overlay even when dropped onto a footage track.
         while(top!=tr.events.rend() && top->title){
@@ -150,9 +173,11 @@ void Compositor::preload(const ProjectData& p, Time t) {
     const Event* next=nullptr;
     for (const auto& track:p.tracks) {
         if (track.type!=TrackType::Video || track.mute) continue;
-        for (const auto& e:track.events) {
-            if (e.start>t+kSecond) break;
-            if (!e.title && e.start>t && !m_pool.count(e.mediaId) && (!next || e.start<next->start)) next=&e;
+        const auto after = std::upper_bound(track.events.begin(), track.events.end(), t,
+            [](Time at, const Event& event) { return at < event.start; });
+        for (auto event = after; event != track.events.end(); ++event) {
+            if (event->start > t + kSecond || (next && event->start >= next->start)) break;
+            if (!event->title && !m_pool.count(event->mediaId)) { next = &*event; break; }
         }
     }
     if (!next || next->mediaId==m_preloadId) return;
@@ -256,6 +281,7 @@ bool Compositor::composeNV12(const std::vector<Layer>& layers, Time t, AVFrame* 
     if (!m_hw || dst->format!=AV_PIX_FMT_NV12 || layers.empty() || layers.size()>2) return false;
     for (const auto& layer:layers) {
         if (!layer.media || !layer.event->color.isNeutral() || !(layer.framing==Framing{}) ||
+            layer.media->hasVideoOrientation ||
             layer.media->isImage || layer.media->width!=dst->width || layer.media->height!=dst->height ||
             layer.rect!=QRect(0,0,dst->width,dst->height)) return false;
     }

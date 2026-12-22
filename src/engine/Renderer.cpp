@@ -4,6 +4,7 @@
 #include "engine/AudioMixer.h"
 #include "media/MediaProbe.h"
 #include <QElapsedTimer>
+#include <QFile>
 #include <vector>
 #include <functional>
 
@@ -122,9 +123,19 @@ Renderer::Renderer(ProjectSnapshot project, RenderSettings s, QObject* parent)
 
 void Renderer::run() {
     QString err;
-    bool ok = render(err);
+    bool ok = m_s.stillImage ? renderStill(err) : render(err);
     if (m_cancel) emit done(false, Ui::text("Exportación cancelada"));
     else emit done(ok, ok ? QString(Ui::text("Vídeo exportado a %1")).arg(m_s.path) : err);
+}
+
+bool Renderer::renderStill(QString& err) {
+    Compositor compositor(false);
+    const auto image = compositor.compose(*m_project, m_s.start, m_s.width, m_s.height);
+    if (m_cancel) return false;
+    QFile file(m_s.path);
+    if (file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") && file.flush()) return true;
+    err = file.errorString();
+    return false;
 }
 
 bool Renderer::render(QString& err) {
@@ -277,6 +288,7 @@ bool Renderer::render(QString& err) {
         } else if (comp.composeNV12(layers,t,vframe)) {
             done = true;
         } else if (layers.size() == 1 && layers[0].media && !layers[0].media->isImage && layers[0].opacity >= 0.999 &&
+                   !layers[0].media->hasVideoOrientation &&
                    layers[0].event->color.isNeutral() && layers[0].framing==Framing{} &&
                    layers[0].rect == QRect(0, 0, W, H)) {
             // Fast path: decode -> scale/convert straight into the encoder frame

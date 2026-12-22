@@ -52,6 +52,9 @@ bool probe(const QString& path, MediaInfo& out, QString* error) {
         out.hasVideo = true;
         out.width = s->codecpar->width;
         out.height = s->codecpar->height;
+        const auto orientation = VideoOrientation::fromCodec(s->codecpar);
+        out.hasVideoOrientation = !orientation.isIdentity();
+        if (orientation.swapsAxes()) std::swap(out.width, out.height);
         AVRational fr = av_guess_frame_rate(fmt, s, nullptr);
         out.fps = {fr.num, fr.den ? fr.den : 1};
         out.videoCodec = avcodec_get_name(s->codecpar->codec_id);
@@ -76,8 +79,9 @@ bool probe(const QString& path, MediaInfo& out, QString* error) {
 
 QImage thumbnail(const MediaInfo& m, int w, int h) {
     if (m.isImage) {
-        QImage img(m.path);
-        return img.isNull() ? img : img.scaled(w, h, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QImageReader reader(m.path);
+        reader.setScaledSize(reader.size().scaled(w, h, Qt::KeepAspectRatio));
+        return reader.read();
     }
     if (!m.hasVideo) return QImage();
     VideoDecoder dec;

@@ -1,8 +1,18 @@
 #include "ui/MediaPoolWidget.h"
+#include "ui/Language.h"
+#include "media/MediaProbe.h"
+#include <QContextMenuEvent>
 #include <QDragEnterEvent>
+#include <QMenu>
 #include <QMimeData>
 #include <QPainter>
 #include <QUrl>
+#include <QtConcurrentRun>
+
+namespace {
+constexpr int thumbnailPathRole = Qt::UserRole + 1;
+constexpr int thumbnailReadyRole = Qt::UserRole + 2;
+}
 
 MediaPoolWidget::MediaPoolWidget(QWidget* parent) : QListWidget(parent) {
     setViewMode(QListView::IconMode);
@@ -15,24 +25,93 @@ MediaPoolWidget::MediaPoolWidget(QWidget* parent) : QListWidget(parent) {
     setAcceptDrops(true);
     setDropIndicatorShown(false);
     setWordWrap(true);
+    setLayoutMode(QListView::Batched);
+    {
+        QPixmap tile(128, 72);
+        tile.fill(QColor("#181818"));
+        QPainter painter(&tile);
+        painter.setPen(QColor("#a8a8a8"));
+        painter.drawText(tile.rect(), Qt::AlignCenter, "…");
+        painter.end();
+        stillPlaceholder = QIcon(tile);
+    }
+    connect(&stillThumbnail, &QFutureWatcher<QImage>::finished, this, [this] {
+        thumbnailBusy = false;
+        if (pendingStill.isValid()) {
+            auto* entry = itemFromIndex(pendingStill);
+            const auto image = stillThumbnail.result();
+            if (!image.isNull()) {
+                entry->setIcon(QIcon(QPixmap::fromImage(image)));
+                cachedStills.append(pendingStill);
+                if (cachedStills.size() > 256) {
+                    if (auto* oldest = itemFromIndex(cachedStills.takeFirst())) {
+                        oldest->setIcon(stillPlaceholder);
+                        oldest->setData(thumbnailReadyRole, false);
+                    }
+                }
+            }
+            entry->setData(thumbnailReadyRole, true);
+        }
+        pendingStill = QPersistentModelIndex();
+        viewport()->update();
+    });
     connect(this, &QListWidget::itemDoubleClicked, this,
-            [this](QListWidgetItem* it) { emit mediaActivated(it->data(Qt::UserRole).toInt()); });
+            [this](QListWidgetItem* it) { emit mediaActivated(it->data(Qt::UserRole).toInt(), false); });
+}
+
+void MediaPoolWidget::paintEvent(QPaintEvent* e) {
+    QListWidget::paintEvent(e);
+    if (thumbnailBusy) return;
+    for (int i = 0; i < count(); ++i) {
+        const auto* entry = item(i);
+        const auto path = entry->data(thumbnailPathRole).toString();
+        if (path.isEmpty() || entry->data(thumbnailReadyRole).toBool() ||
+            !viewport()->rect().intersects(visualItemRect(entry))) continue;
+        pendingStill = indexFromItem(entry);
+        thumbnailBusy = true;
+        stillThumbnail.setFuture(QtConcurrent::run([path] {
+            MediaInfo image;
+            image.path = path;
+            image.isImage = true;
+            return MediaProbe::thumbnail(image, 128, 72);
+        }));
+        break;
+    }
+}
+
+void MediaPoolWidget::contextMenuEvent(QContextMenuEvent* e) {
+    const auto* item = itemAt(e->pos());
+    if (!item) return;
+    const int id = item->data(Qt::UserRole).toInt();
+    QMenu menu(this);
+    auto* insert = menu.addAction(Ui::text("Insertar en el cursor"));
+    auto* fresh = menu.addAction(Ui::text("Insertar en pista nueva"));
+    auto* choice = menu.exec(e->globalPos());
+    if (choice == insert || choice == fresh) emit mediaActivated(id, choice == fresh);
 }
 
 void MediaPoolWidget::addMedia(const MediaInfo& m, const QImage& thumb) {
-    QPixmap pm(128, 72);
-    pm.fill(QColor(0x18, 0x18, 0x18));
-    QPainter p(&pm);
-    if (!thumb.isNull()) {
-        QImage t = thumb.scaled(128, 72, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        p.drawImage((128 - t.width()) / 2, (72 - t.height()) / 2, t);
-    } else {
-        p.setPen(QColor(0x7f, 0xbf, 0x9f));
-        p.drawText(pm.rect(), Qt::AlignCenter, m.hasAudio ? QString::fromUtf8("\xE2\x99\xAA Audio") : "?");
+    QIcon icon = stillPlaceholder;
+    if (!m.isImage || !thumb.isNull()) {
+        QPixmap tile(128, 72);
+        tile.fill(QColor("#181818"));
+        QPainter painter(&tile);
+        if (!thumb.isNull()) {
+            const auto size = thumb.size().scaled(128, 72, Qt::KeepAspectRatio);
+            QRect target(QPoint(), size);
+            target.moveCenter(tile.rect().center());
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.drawImage(target, thumb);
+        } else {
+            painter.setPen(QColor("#7fbf9f"));
+            painter.drawText(tile.rect(), Qt::AlignCenter, m.hasAudio ? QString("♪ Audio") : QString("?"));
+        }
+        painter.end();
+        icon = QIcon(tile);
     }
-    p.end();
-    auto* it = new QListWidgetItem(QIcon(pm), m.fileName());
+    auto* it = new QListWidgetItem(icon, m.fileName());
     it->setData(Qt::UserRole, m.id);
+    if (m.isImage && thumb.isNull()) it->setData(thumbnailPathRole, m.path);
     QString tip = m.path;
     if (m.hasVideo) tip += QString("\nVideo: %1x%2 %3 fps %4").arg(m.width).arg(m.height)
                                .arg(m.fps.value(), 0, 'f', 3).arg(m.videoCodec);

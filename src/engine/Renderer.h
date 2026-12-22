@@ -19,6 +19,7 @@ struct RenderSettings {
     bool fastEncode = false;
     bool fastStart = true;
     bool profileStages = false;
+    bool stillImage = false;
 };
 
 struct OutputPreset {
@@ -76,6 +77,7 @@ protected:
 
 private:
     bool render(QString& err);
+    bool renderStill(QString& err);
     ProjectSnapshot m_project;
     RenderSettings m_s;
     std::atomic<bool> m_cancel{false};

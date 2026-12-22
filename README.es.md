@@ -4,7 +4,7 @@
 
 <img src="assets/logo.svg" alt="Nevada Video Editor" width="440">
 
-**Versión 0.8.3 · Windows x64 · En desarrollo**
+**Versión 0.8.4 · Windows x64 · En desarrollo**
 
 Descarga la versión portátil para Windows desde [GitHub Releases](https://github.com/stv-beep/nevada-project/releases). Extrae todo el ZIP en una carpeta en la que puedas escribir y ejecuta `Nevada.exe`.
 
@@ -46,6 +46,8 @@ Usa **Edición → Añadir texto…** para insertar un clip de texto en el curso
 
 Elige **9:16 · Shorts**, **1:1 · Cuadrado** o **16:9 · Horizontal** encima de la vista previa para editar con la relación de aspecto que necesites. La elección se guarda en el proyecto. **Ctrl + Z** deshace el cambio de formato.
 
+Nevada lee la rotación guardada por el móvil para mostrar los clips verticales de pie en la vista previa y la exportación. Elige **9:16 · Shorts** si también quieres un lienzo vertical.
+
 - **Rellenar** llena el cuadro con un recorte centrado. Es el modo inicial al cambiar a vertical o cuadrado. Usa **Pan/Crop** en un clip para ajustar la posición del sujeto.
 - **Ajustar** mantiene visible la imagen completa. Las zonas sin cubrir muestran las pistas inferiores o se ven negras.
 
@@ -62,13 +64,30 @@ Para crear una portada, coloca el cursor sobre la imagen deseada, elige **Portad
 
 ![Vista previa de exportación vertical y controles de encuadre](docs/shorts-0.7.0.png)
 
+## Secuencias de fotos y timelapse
+
+1. Reúne las fotos en una carpeta y coloca el cursor donde quieres que empiece el timelapse.
+2. Elige **Archivo → Importar secuencia de fotos…**, selecciona la carpeta e indica cuántos fotogramas dura cada foto. Nevada ordena los nombres por número (`foto1`, `foto2`, `foto10`) y coloca las fotos seguidas en una pista de vídeo nueva. **Ctrl + Z** deshace toda la importación.
+3. Usa **1** fotograma por foto para la duración mínima. A 60 fps, 600 fotos hacen un timelapse de 10 segundos. Exporta a los mismos fps del proyecto si quieres conservar todas las fotos de una secuencia de un fotograma por imagen.
+
+La duración se usa también para las fotos que añadas después. Cámbiala desde **Opciones → Duración de las fotos nuevas…**. Los clips que ya están en la línea de tiempo conservan su duración.
+
+## Edición multicámara
+
+1. Alinea dos o tres tomas en pistas de vídeo distintas. Usa los controles de las pistas de audio para preparar la mezcla que quieres escuchar.
+2. Mantén **Ctrl** y haz clic en cada clip de vídeo. Elige **Edición → Edición multicámara…** o pulsa **Multicámara** en la barra de herramientas. Los números de cámara siguen el orden de las pistas, de arriba abajo.
+3. Usa **Espacio** para reproducir o pausar. Pulsa **1**, **2** o **3**, o haz clic en la vista de una cámara para cortar en el fotograma actual. Usa el deslizador para revisar los cortes o cambiar de cámara en un fotograma concreto.
+4. Elige **Aplicar cortes** para conservar la cámara elegida en cada punto del tramo común. Se usa la cámara 1 al principio salvo que elijas otra. Nevada crea clips de vídeo normales que puedes recortar en la línea de tiempo. Se conservan los clips de audio y el vídeo fuera del tramo común. **Ctrl+Z** restaura las tomas originales.
+
 ## Cambios en 0.6.0
 
-**Pan/Crop** permite reencuadrar un vídeo o una imagen fija y animar el encuadre. Haz clic derecho en un clip de vídeo y elige **Pan/Crop…**. El diálogo muestra solo el clip seleccionado. Aplica la edición para verlo sobre las demás pistas.
+**Pan/Crop** permite reencuadrar un vídeo o una imagen fija y animar el encuadre. Haz clic en el icono de recorte cerca de la esquina inferior derecha del clip o elige **Pan/Crop…** en su menú contextual. El diálogo muestra solo el clip seleccionado. Aplica la edición para verlo sobre las demás pistas.
 
 ![Pan/Crop con zoom, posición, recorte de bordes y controles de fotogramas clave](docs/pan-crop-0.6.0.png)
 
 ### Animar un zoom
+
+Mantén **Ctrl** y arrastra la imagen hacia los lados dentro de **Pan/Crop** para girarla alrededor de su centro. Arrastra a la derecha para girar en sentido horario o a la izquierda para girar en sentido antihorario. Usa **Rotación** para introducir un ángulo exacto. Usa una clave para un ángulo fijo o pon ángulos distintos en varios puntos para animar el giro.
 
 1. Mueve el deslizador del diálogo al primer fotograma y pulsa **Añadir clave** para conservar el encuadre inicial.
 2. Avanza a otro fotograma. Usa la rueda para hacer zoom y arrastra la imagen para colocarla. Al cambiar un valor se crea o actualiza una clave en la posición del deslizador.
@@ -92,7 +111,7 @@ Haz clic en el vídeo o en el audio de un clip enlazado y pulsa **U**. Queda sel
 ## Novedades en 0.4.1
 
 - **Prioridad de las pistas.** Arrastra una cabecera de pista hacia arriba o abajo. Una línea azul indica el destino. Mantén el puntero cerca de los bordes superior e inferior de la línea de tiempo para desplazarte. Las pistas de vídeo superiores aparecen delante de las inferiores tanto en la vista previa como en la exportación. Reordenar pistas de audio conserva la mezcla.
-- **Colores de pista.** La compilación del código fuente actual asigna un color a cada pista y lo aplica a la cabecera, los clips y las formas de onda del audio. El color sigue a la pista al reordenarla y se guarda con el proyecto.
+- **Colores de pista.** Nevada asigna un color inicial a cada pista. Haz clic derecho en la cabecera y elige **Color de pista…** para cambiarlo. Haz clic derecho en un clip enlazado y elige **Igualar color de pistas enlazadas** para aplicar su color a las pistas de audio o vídeo enlazadas. Los colores siguen a las pistas al reordenarlas y se guardan en el proyecto.
 - **Menú de pista.** Haz clic derecho en la cabecera o el carril de una pista para añadir pistas de vídeo o audio, cambiarles el nombre, moverlas, silenciarlas, activar el modo solo o eliminar la pista seleccionada. Eliminar una pista quita sus clips de la línea de tiempo. **Ctrl + Z** los restaura.
 - **Miniaturas en la línea de tiempo.** Caben aproximadamente el doble de miniaturas en el mismo ancho. Nevada carga primero la zona visible y prepara imágenes a ambos lados. Puede aparecer brevemente un fotograma cercano de la caché mientras se carga el solicitado.
 
@@ -113,6 +132,8 @@ Auto, 360p y 540p usan los proxies disponibles. Selecciona 720p o 1080p para ins
 La caché está en `data/proxies/`, junto a `Nevada.exe`. Cada proxy tiene un límite de unos 768 MB. Nevada omite la generación si la unidad tiene menos de 1 GiB libre y usa el original si no puede crear el proxy. Los proxies guardados se pueden reutilizar entre sesiones. Para recuperar espacio, cierra Nevada y elimina los MP4 generados en esa carpeta.
 
 ### Recuperar un proyecto
+
+Cuando Nevada no encuentra un archivo de origen, elige **Buscar en carpeta…** y selecciona su nueva ubicación. Nevada busca los nombres que faltan en esa carpeta y sus subcarpetas. Usa **Elegir archivo…** si lo has renombrado o si varios archivos comparten el mismo nombre. Guarda el proyecto para conservar las rutas actualizadas.
 
 Tras un cierre inesperado, acepta el aviso de recuperación o elige **Archivo → Recuperar autoguardado…**. El montaje recuperado se abre como proyecto sin guardar, con el cursor restaurado. Usa **Ctrl + S** para elegir un destino. **Archivo → Crear copia de recuperación** actualiza de inmediato el archivo de recuperación de la sesión.
 
@@ -139,6 +160,8 @@ Los archivos de recuperación están en `data/recovery/` junto al ejecutable. Gu
 4. Arrastra un borde lateral para recortar el material o recuperarlo. Los bordes alineados de un grupo se mueven juntos. Mantén **Mayús** mientras recortas para omitir el ajuste, o activa **Ignorar grupos** para editar un clip de forma independiente.
 5. Arrastra un tirador de una esquina superior para fundir la imagen o el sonido de forma independiente. Para mezclar dos tomas, arrastra el inicio de la segunda sobre el final de la primera.
 6. Pulsa **Ctrl + S** para guardar el proyecto y **Ctrl + M** para elegir el formato de exportación, el codificador, la tasa de vídeo y el archivo de salida.
+
+Para insertar en una pista nueva, suelta el medio debajo de las pistas existentes o mantén **Mayús** al soltarlo en cualquier punto de la línea de tiempo. También puedes hacer clic derecho sobre un medio en **Medios del proyecto** y elegir **Insertar en pista nueva** para colocarlo en el cursor. Un vídeo con audio crea dos clips enlazados en pistas nuevas.
 
 Un proyecto `.nevada` guarda referencias a los medios originales. Ábrelo con **Ctrl + O** o usa **Abrir con** en el Explorador de Windows y selecciona el `Nevada.exe` actual. Si un archivo de origen se ha movido, indica su nueva ubicación cuando se te pida y guarda el proyecto para conservar la ruta. Nevada no abre proyectos `.veg` de VEGAS.
 
@@ -171,6 +194,8 @@ Un proyecto `.nevada` guarda referencias a los medios originales. Ábrelo con **
 Los botones **M** y **S** de la cabecera sirven para silenciar la pista o activar el modo solo. Las formas de onda se calculan en segundo plano y se comparten entre los clips con la misma fuente.
 
 ## Exportación y compatibilidad de hardware
+
+Elige **Añadir a la cola…** en el diálogo de exportación para guardar un trabajo con su destino, formato, encuadre y selección de tiempo o fotograma de portada. Puedes cerrar el diálogo, seleccionar otro tramo o mover el cursor y añadir otro trabajo. Abre **Archivo → Cola de exportación…** y pulsa **Iniciar cola** para exportarlos en orden. La cola está disponible mientras Nevada está abierto. Al cancelar, los trabajos pendientes siguen en la cola. Elige un nombre de archivo nuevo para cada trabajo.
 
 Los proyectos nuevos empiezan a 1080p60. Los MP4 admiten audio AAC estéreo opcional. Para exportar solo una parte, mantén **Mayús** y arrastra sobre la regla. Después activa **Solo la selección de tiempo** al exportar.
 

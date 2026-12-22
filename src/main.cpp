@@ -63,6 +63,18 @@ static int smokeTest(const QStringList& args) {
     const int video=d.data.tracks[0].events.front().id;
     const int audio=d.data.tracks[1].events.front().id;
     const int videoTrack=d.data.tracks[0].id, audioTrack=d.data.tracks[1].id;
+    {
+        const auto before = d.data.toJson();
+        const QColor custom("#c37036");
+        d.setTrackColor(videoTrack, custom);
+        if (d.data.findTrack(videoTrack)->color != custom || d.data.findTrack(audioTrack)->color == custom) return 98;
+        d.setTrackColor(videoTrack, custom, d.findEvent(video)->groupId);
+        const auto saved = ProjectData::fromJson(d.data.toJson());
+        if (saved.tracks[0].color != custom || saved.tracks[1].color != custom) return 99;
+        d.undoEdit();
+        d.undoEdit();
+        if (d.data.toJson() != before) return 100;
+    }
     d.addTrack(TrackType::Video);
     int targetVideo=d.selectedTrackId;
     d.addTrack(TrackType::Audio);
@@ -393,6 +405,84 @@ static int smokeTest(const QStringList& args) {
     return 0;
 }
 
+static int orientationTest(const QStringList& args) {
+    if (args.size() != 7 || QFile::exists(args[4]) || QFile::exists(args[4]+".pan.mp4")) return 2;
+    const QImage expected(args[3]);
+    MediaInfo media;
+    if (expected.isNull() || !MediaProbe::probe(QFileInfo(args[2]).absoluteFilePath(), media) ||
+        !media.hasVideoOrientation || QSize(media.width, media.height) != QSize(2160, 3840)) return 3;
+    auto matches = [&](const QImage& image) {
+        if (image.size() != expected.size()) return false;
+        int error = 0, samples = 0;
+        for (int y = 8; y < image.height(); y += 16) {
+            for (int x = 8; x < image.width(); x += 16) {
+                const QRgb a = image.pixel(x, y), b = expected.pixel(x, y);
+                error += std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b));
+                samples += 3;
+            }
+        }
+        return samples > 0 && error < 24 * samples;
+    };
+    Document doc;
+    media.id = doc.data.newId();
+    doc.data.media.push_back(media);
+    doc.addMediaToTimeline(media.id, 0, doc.selectedTrackId);
+    const auto size = expected.size();
+    Compositor compositor(false);
+    if (!matches(compositor.compose(doc.data, 0, size.width(), size.height()))) return 4;
+
+    QEventLoop waiting;
+    ProxyQueue proxies(QDir::current().filePath("portrait-proxies"));
+    proxies.changed = [&] { if (!proxies.lookup(media.path).isEmpty()) waiting.quit(); };
+    proxies.sync(doc.data, true);
+    if (proxies.lookup(media.path).isEmpty()) {
+        QTimer::singleShot(20000, &waiting, &QEventLoop::quit);
+        waiting.exec();
+    }
+    ProjectData preview = doc.data;
+    proxies.apply(preview);
+    MediaInfo proxy;
+    if (preview.media.front().proxyPath.isEmpty() || !MediaProbe::probe(preview.media.front().proxyPath, proxy) ||
+        proxy.hasVideoOrientation || QSize(proxy.width, proxy.height) != QSize(540, 960)) return 5;
+    Compositor proxyCompositor(false);
+    if (!matches(proxyCompositor.compose(preview, 0, size.width(), size.height()))) return 6;
+
+    RenderSettings settings;
+    settings.width = size.width();
+    settings.height = size.height();
+    settings.path = QFileInfo(args[4]).absoluteFilePath();
+    settings.encoder = args[5];
+    settings.end = frameToTime(6, settings.fps);
+    auto verifyRender = [&](const ProjectData& project) {
+        Renderer renderer(std::make_shared<ProjectData>(project), settings);
+        bool ok = false;
+        QObject::connect(&renderer, &Renderer::done, [&](bool success, QString) { ok = success; });
+        renderer.start();
+        renderer.wait();
+        VideoDecoder output;
+        return ok && output.open(settings.path, false) && matches(output.frameAt(0, size.width(), size.height()));
+    };
+    if (!verifyRender(doc.data)) return 7;
+
+    auto manual = doc.data;
+    MediaInfo landscape;
+    if (!MediaProbe::probe(QFileInfo(args[6]).absoluteFilePath(), landscape) || landscape.hasVideoOrientation)
+        return 8;
+    landscape.id = media.id;
+    manual.media.front() = landscape;
+    auto& clip = manual.tracks.front().events.front();
+    clip.pan[0].values[Framing::Rotation] = -90;
+    clip.pan[400000] = Framing{};
+    const auto restored = ProjectData::fromJson(manual.toJson());
+    if (restored.tracks.front().events.front().pan != clip.pan ||
+        clip.framingAt(200000).values[Framing::Rotation] != -45) return 9;
+    Compositor manualCompositor(false);
+    if (!matches(manualCompositor.compose(manual, 0, size.width(), size.height()))) return 10;
+    settings.path += ".pan.mp4";
+    if (!verifyRender(manual)) return 11;
+    return 0;
+}
+
 int main(int argc,char** argv){
     // Use the same taskbar identity when started directly or through a project file.
     TaskbarIdentity::setProcessIdentity();
@@ -404,6 +494,7 @@ int main(int argc,char** argv){
     Ui::initializeLanguage(app);
     Theme::apply(app);
     if(app.arguments().value(1)=="--smoke-test") return smokeTest(app.arguments());
+    if(app.arguments().value(1)=="--orientation-test") return orientationTest(app.arguments());
     if(app.arguments().value(1)=="--benchmark" || app.arguments().value(1)=="--benchmark-render")
         return benchmark(app.arguments());
     const auto args=app.arguments();
@@ -418,7 +509,7 @@ int main(int argc,char** argv){
         auto timeline=window.findChild<QWidget*>("timeline");
         if(!timeline) return 3;
         auto editor=static_cast<TimelineWidget*>(timeline);
-        editor->importFiles({args[2]},0,0);
+        editor->importFiles({args[2]},0,0,false);
         editor->zoom(10,180);
         auto dragOn=[](QWidget* target,QPoint from,QPoint to,Qt::KeyboardModifiers modifiers){
             QMouseEvent press(QEvent::MouseButtonPress,from,Qt::LeftButton,Qt::LeftButton,modifiers);
@@ -461,19 +552,6 @@ int main(int argc,char** argv){
                 auto menu=editor->findChild<QMenu*>();
                 if(!menu) return;
                 for(auto action:menu->actions()) if(action->text()==Ui::text(name)){
-                    if(name=="Pan/Crop…") QTimer::singleShot(0,editor,[&]{
-                        auto dialog=editor->findChild<QDialog*>();
-                        if(!dialog) return;
-                        auto zoom=dialog->findChild<QDoubleSpinBox*>("panField0");
-                        auto time=dialog->findChild<QSlider*>("panTime");
-                        if(!zoom || !time){dialog->reject();return;}
-                        time->setValue(0);
-                        zoom->setValue(110);
-                        time->setValue(time->maximum());
-                        zoom->setValue(145);
-                        dialog->grab().save("pan.png");
-                        dialog->accept();
-                    });
                     if(name=="Añadir texto…" || name=="Editar texto…") QTimer::singleShot(0,editor,[&]{
                         auto dialog=editor->findChild<QDialog*>("titleEditor");
                         if(!dialog) return;
@@ -519,7 +597,33 @@ int main(int argc,char** argv){
         drag({555,163},{580,163});
         drag({350,67},{350,88});
         drag({350,145},{350,187});
-        if(!menuAction("Pan/Crop…",{350,85})) return 58;
+        bool openedPanCrop = false;
+        QTimer panEdit;
+        panEdit.setSingleShot(true);
+        QObject::connect(&panEdit, &QTimer::timeout, editor, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto* zoom = dialog->findChild<QDoubleSpinBox*>("panField0");
+            auto* rotation = dialog->findChild<QDoubleSpinBox*>("panField"+QString::number(Framing::Rotation));
+            auto* time = dialog->findChild<QSlider*>("panTime");
+            auto* canvas = dialog->findChild<QWidget*>("panCanvas");
+            if (!zoom || !rotation || !canvas || !time) { dialog->reject(); return; }
+            time->setValue(0);
+            zoom->setValue(110);
+            dragOn(canvas, {100,100}, {70,100}, Qt::ControlModifier);
+            openedPanCrop = rotation->value() == -30;
+            time->setValue(time->maximum());
+            zoom->setValue(145);
+            dragOn(canvas, {100,100}, {160,100}, Qt::ControlModifier);
+            openedPanCrop = openedPanCrop && rotation->value() == 30;
+            dialog->grab().save("pan.png");
+            dialog->accept();
+        });
+        const Time visibleEnd = std::min(project.tracks[0].events[0].end(), project.tracks[0].events[1].start);
+        const QPoint cropButton(180+int(toSeconds(visibleEnd)*750)-20, 98);
+        panEdit.start(0);
+        drag(cropButton, cropButton);
+        if (!openedPanCrop) return 58;
         backup->trigger();
         if(!saved.open(QIODevice::ReadOnly)) return 36;
         auto detached=ProjectData::fromJson(QJsonDocument::fromJson(saved.readAll()).object());
@@ -533,6 +637,8 @@ int main(int argc,char** argv){
            audios[1].start<=videos[1].start) return 38;
         if(videos[0].gain!=0.5 || audios[0].gain!=0. || videos[1].gain!=1. || audios[1].gain!=1.) return 51;
         if(videos[0].pan.size()!=2 || videos[0].pan.rbegin()->second.values[0]!=145 ||
+           videos[0].pan.begin()->second.values[Framing::Rotation]!=-30 ||
+           videos[0].pan.rbegin()->second.values[Framing::Rotation]!=30 ||
            !audios[0].pan.empty() || !videos[1].pan.empty()) return 59;
         for(int i=0;i<5;++i) if(!triggerShortcut("Ctrl+Z")) return 39;
         if(!menuAction("Añadir texto…") || !menuAction("Editar texto…",{590,82})) return 76;

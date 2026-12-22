@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "core/Document.h"
 #include "engine/Playback.h"
+#include "engine/Renderer.h"
 #include <QMainWindow>
 #include <QLockFile>
 #include "media/ProxyQueue.h"
@@ -36,13 +37,32 @@ class MainWindow : public QMainWindow {
     void play(double speed);
     void stop(bool rewind=false);
     void refresh();
-    void importMedia(QStringList files,Time at=-1,int track=0);
+    void importMedia(QStringList files, Time at = -1, int track = 0,
+                     Document::ImportTarget target = Document::ImportTarget::ExistingTracks);
+    void importTimelapse(const QString& folder);
+    bool pickStillDuration(bool timelapse);
     bool save(bool choose=false);
     bool confirmClose();
     void open();
     void render();
+    struct ExportTask {
+        ProjectSnapshot project;
+        RenderSettings settings;
+    };
+    struct ExportResult {
+        QString error;
+        bool canceled = false;
+    };
+    QList<ExportTask> exportQueue;
+    void showExportQueue(QWidget* parent);
+    ExportResult runExport(const ExportTask& task, QWidget* parent, int queueIndex = 0, int queueSize = 0);
+    QString exportDestinationError(const QString& path, bool queueing) const;
     QDockWidget* createMarkerPanel();
     void goToMarker(Time at);
+    bool verifyMulticam();
+    bool verifyExportQueue();
+    bool verifyNewTrackDrop();
+    bool verifyTimelapse();
     void closeEvent(QCloseEvent*) override;
 public:
     explicit MainWindow(bool offerRecovery=true);

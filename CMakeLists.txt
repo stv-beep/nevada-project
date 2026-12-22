@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.16)
-project(Nevada VERSION 0.8.3 LANGUAGES C CXX)
+project(Nevada VERSION 0.8.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,7 +40,8 @@ set(SOURCES
 add_executable(Nevada WIN32 ${SOURCES})
 target_sources(Nevada PRIVATE assets/nevada.qrc assets/nevada.rc src/ui/RenderUsage.cpp
     src/engine/TitleGraphic.cpp src/ui/TitleEditor.cpp src/ui/ClipColorEditor.cpp
-    src/ui/Language.cpp src/ui/TaskbarIdentity.cpp src/ui/MasterMeter.cpp)
+    src/ui/Language.cpp src/ui/TaskbarIdentity.cpp src/ui/MasterMeter.cpp src/ui/MulticamEditor.cpp
+    src/ui/ExportQueue.cpp)
 set_source_files_properties(assets/nevada.rc PROPERTIES
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/nevada.ico")
 target_include_directories(Nevada PRIVATE src assets)

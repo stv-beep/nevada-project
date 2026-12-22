@@ -4,7 +4,7 @@
 
 <img src="assets/logo.svg" alt="Nevada Video Editor" width="440">
 
-**Version 0.8.3 · Windows x64 · Early development**
+**Version 0.8.4 · Windows x64 · Early development**
 
 Download the portable Windows build from [GitHub Releases](https://github.com/stv-beep/nevada-project/releases). Extract the entire ZIP into a writable folder and run `Nevada.exe`.
 
@@ -46,6 +46,8 @@ Add a text clip from **Edit → Add Text…** at the playhead or right-click a v
 
 Choose **9:16 · Shorts**, **1:1 · Square** or **16:9 · Horizontal** above the preview to edit in the target aspect ratio. The project saves this choice. **Ctrl + Z** undoes a format change.
 
+Nevada reads rotation metadata from phone videos, so portrait clips appear upright in previews and exports. Choose **9:16 · Shorts** if the project canvas should also be vertical.
+
 - **Fill** fills the canvas with a centered crop. This is the default when switching to vertical or square. Use **Pan/Crop** on a clip to move the subject into view.
 - **Fit** keeps the entire picture visible. Uncovered areas show lower tracks or black.
 
@@ -62,13 +64,30 @@ For an album cover, position the playhead on the desired image, choose **Cover �
 
 ![Vertical export preview and framing controls](docs/shorts-0.7.0.png)
 
+## Photo sequences and timelapse
+
+1. Put the photos in one folder and set the playhead where you want the timelapse to begin.
+2. Choose **File → Import Photo Sequence…**, select the folder, and enter the number of frames per photo. Nevada orders filenames numerically (`frame1`, `frame2`, `frame10`) and places the photos back to back on a new video track. **Ctrl + Z** undoes the entire import.
+3. Use **1** frame per photo for the shortest duration. At 60 fps, 600 photos make a 10-second timelapse. Export at the project frame rate to retain every photo in a one-frame sequence.
+
+The duration is also used for still images you add later. Change it from **Options → New Still Image Duration…**. Clips already on the timeline keep their existing durations.
+
+## Multicam editing
+
+1. Align two or three video takes on separate video tracks. Use the track audio controls to set the mix you want to hear.
+2. Hold **Ctrl** and click each video clip. Choose **Edit → Multicam Editing…** or click **Multicam** in the toolbar. Camera numbers follow the timeline track order, from top to bottom.
+3. Use **Space** to play or pause. Press **1**, **2**, or **3**, or click a camera preview to cut at the current frame. The position slider lets you review the cuts or make a switch on a specific frame.
+4. Choose **Apply Cuts** to keep the chosen angle at each point of the shared range. Camera 1 is used at the start unless you select another. Nevada creates regular video clips you can trim on the timeline. Audio clips and video outside the shared range are preserved. **Ctrl+Z** restores the original takes.
+
 ## Changes in 0.6.0
 
-**Pan/Crop** lets you reframe a video or still image and animate it over time. Right-click a video event and choose **Pan/Crop…**. The dialog shows the selected clip in isolation. Apply the edit to see it over the other tracks.
+**Pan/Crop** lets you reframe a video or still image and animate it over time. Click the crop icon near the lower-right corner of a clip, or choose **Pan/Crop…** from its context menu. The dialog shows the selected clip in isolation. Apply the edit to see it over the other tracks.
 
 ![Pan/Crop with zoom, positioning, edge cropping and keyframe controls](docs/pan-crop-0.6.0.png)
 
 ### Animate a zoom
+
+Hold **Ctrl** and drag the image sideways in **Pan/Crop** to rotate the clip around its center. Drag right to turn clockwise or left to turn counterclockwise. Use **Rotation** to enter an exact angle. Use one key for a fixed angle, or set different angles at different times to animate the turn.
 
 1. Move the dialog slider to the first frame and click **Add Keyframe** to keep the initial framing.
 2. Move to a later frame. Use the wheel to zoom and drag the image to position it. Changing a value adds or updates a keyframe at the slider position.
@@ -92,7 +111,7 @@ Click the video or audio of a linked clip and press **U**. Only the part you cli
 ## What's new in 0.4.1
 
 - **Track priority** — Drag a track header up or down. A blue line marks the destination. Hold near the top or bottom of the timeline to scroll. Higher video tracks appear in front of lower ones in both the preview and the export. Reordering audio tracks preserves the mix.
-- **Track colors** — The current source build assigns a color to each track and uses it on the track header, clips, and audio waveforms. The color follows the track when reordered and is saved with the project.
+- **Track colors** — Nevada assigns an initial color to each track. Right-click a track header and choose **Track Color…** to change it. Right-click a linked clip and choose **Match Linked Track Colors** to apply its track color to the linked audio or video tracks. Colors follow tracks when reordered and are saved with the project.
 - **Track menu** — Right-click a track header or its lane to add a video or audio track, rename, move, mute, solo or delete the selected track. Deleting a track removes its events from the timeline. Ctrl + Z restores them.
 - **Timeline thumbnails** — The timeline now fits roughly twice as many thumbnails across the same width. Nevada loads the visible area first, then prepares images on both sides. A nearby cached frame can appear briefly while the requested frame loads.
 
@@ -113,6 +132,8 @@ Auto, 360p and 540p use available proxies. Choose 720p or 1080p to inspect the o
 The cache lives in `data/proxies/` beside `Nevada.exe`. Each proxy is limited to about 768 MB. Nevada skips generation when the drive has less than 1 GiB free and uses the original if generation fails. Cached proxies are reusable across sessions. To reclaim space, close Nevada and remove the generated MP4 files in that folder.
 
 ### Recovering a project
+
+When Nevada can't find a source file, choose **Search Folder…** and select the new location. Nevada searches the folder and its subfolders for the missing filenames. Use **Choose File…** for renamed files or when several files share the same name. Save the project to keep the updated paths.
 
 After a crash, accept the recovery prompt or choose **File → Recover autosave…**. The recovered edit opens as an unsaved project with the playhead restored. Use **Ctrl + S** to choose a destination. **File → Create recovery copy** updates the current session's recovery file immediately.
 
@@ -139,6 +160,8 @@ Recovery files live in `data/recovery/` beside the executable. A normal save or 
 4. Drag a side edge to trim or restore footage. Aligned edges in a group move together. Hold **Shift** while trimming to bypass snapping, or enable **Ignore Groups** to edit one event independently.
 5. Drag an upper corner handle to fade the picture or sound independently. To blend two shots, drag the start of the second shot over the end of the first.
 6. Press **Ctrl + S** to save the project. Press **Ctrl + M** to choose an export preset, encoder, bitrate and output file.
+
+To insert onto a new track, drop the media below the existing tracks or hold **Shift** while dropping it anywhere on the timeline. You can also right-click an item in **Project Media** and choose **Insert on New Track** to place it at the playhead. A video with audio creates two linked clips on new tracks.
 
 A `.nevada` project references the original media. Open it with **Ctrl + O**, or use **Open with** in Windows Explorer and select the current `Nevada.exe`. If a source file has moved, select its new location when prompted and save the project to keep the updated path. Nevada cannot open VEGAS `.veg` projects.
 
@@ -171,6 +194,8 @@ A `.nevada` project references the original media. Open it with **Ctrl + O**, or
 The **M** and **S** buttons on a track header mute or solo that track. Waveforms are calculated in the background and shared between clips from the same source.
 
 ## Export and hardware support
+
+Choose **Add to Queue…** in the export dialog to save a job with its destination, format, framing, and time selection or cover frame. You can close the dialog, set a different range or move the playhead, then add another job. Open **File → Export Queue…** and choose **Start Queue** to export in order. The queue stays available while Nevada is open. Cancelling leaves the unfinished jobs in the queue. Choose a new filename for each queued output.
 
 Projects start at 1080p60. MP4 exports support optional stereo AAC audio. Hold **Shift** and drag across the ruler, then select **Time Selection Only** to export just that range.
 

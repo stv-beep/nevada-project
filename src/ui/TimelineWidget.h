@@ -29,6 +29,10 @@ class TimelineWidget : public QWidget {
     std::optional<Handle> handleAt(QPoint point);
     std::optional<Handle> drag;
     Event* eventAt(QPoint point);
+    QRect panCropButton(const Track& track, const Event& event, int trackY) const;
+    int panCropHit(QPoint point);
+    void openPanCrop(int id);
+    int panCropPressed = 0;
     Event* gainAt(QPoint point);
     int gainDrag=0;
     double initialGain=1;
@@ -60,10 +64,14 @@ class TimelineWidget : public QWidget {
     void mouseReleaseEvent(QMouseEvent*) override;
     void wheelEvent(QWheelEvent*) override;
     void dragEnterEvent(QDragEnterEvent*) override;
+    void dragMoveEvent(QDragMoveEvent*) override;
+    void dragLeaveEvent(QDragLeaveEvent*) override;
     void dropEvent(QDropEvent*) override;
+    bool dropOnNewTrack(const QDropEvent& event);
+    std::optional<QPoint> newTrackDrop;
 public:
     explicit TimelineWidget(Document&);
-    std::function<void(QStringList,Time,int)> importFiles;
+    std::function<void(QStringList,Time,int,bool)> importFiles;
     std::function<void()> pause;
     void zoom(double factor, int at=-1);
     void follow();

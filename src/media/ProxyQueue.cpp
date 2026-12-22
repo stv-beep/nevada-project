@@ -42,6 +42,7 @@ void ProxyQueue::sync(const ProjectData& project,bool enabled){
         QFileInfo info(m.path);
         QByteArray key=info.absoluteFilePath().toUtf8()+'|'+QByteArray::number(info.size())+'|'
                        +QByteArray::number(info.lastModified().toMSecsSinceEpoch());
+        if (m.hasVideoOrientation) key += "|display-orientation";
         auto id=QCryptographicHash::hash(key,QCryptographicHash::Sha256).toHex();
         auto path=folder+"/"+id+".mp4";
         wanted.insert(m.path,path);
@@ -65,7 +66,7 @@ void ProxyQueue::startNext(){
         partial=folder+"/"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".tmp.mp4";
         percent=0;
         duration=durations.value(source);
-        QStringList args={"-nostdin","-v","error","-progress","pipe:1","-threads","3","-noautorotate","-i",source,
+        QStringList args={"-nostdin","-v","error","-progress","pipe:1","-threads","3","-i",source,
              "-map","0:V:0","-an","-sn","-dn","-vf","scale=960:960:force_original_aspect_ratio=decrease:force_divisible_by=2",
              "-fps_mode","passthrough","-threads","2"};
         if(avcodec_find_encoder_by_name("libx264"))

@@ -21,6 +21,7 @@ public:
     bool snapping = true;
     bool autoRipple = false;
     bool ignoreGrouping = false;
+    int stillFrames = 0; // Zero preserves the five-second default.
     int selectedTrackId = 0;
 
     Time frameTime() const { return frameToTime(1, data.fps); }
@@ -38,10 +39,21 @@ public:
     void addTrack(TrackType type);
     void deleteSelectedTrack();
     void moveTrack(int id,int destination);
-    int addMediaToTimeline(int mediaId, Time at, int preferredTrackId);  // returns group id
+    int addMediaToTimeline(int mediaId, Time at, int preferredTrackId, bool newTracks = false);
+    void addMediaToTimeline(const QList<int>& mediaIds, Time at, int preferredTrackId, bool newTracks);
+    enum class ImportTarget { ExistingTracks, NewTracks, Timelapse };
+    void importMedia(std::vector<MediaInfo> media, Time at, int track, ImportTarget target);
+    Time mediaEnd(const MediaInfo& media, Time at) const;
     int addTitle(Time at, int preferredTrackId, const TitleStyle& style);
     void setTitle(int eventId, const TitleStyle& style);
     void splitAtCursor();                 // S
+    struct MulticamSelection {
+        std::vector<int> events; // Timeline track order is camera order.
+        Time start = 0, end = 0;
+    };
+    using MulticamCuts = std::map<Time, int>; // Start time of each angle, zero-based camera index.
+    std::optional<MulticamSelection> multicamSelection() const;
+    bool applyMulticamCuts(const MulticamCuts& cuts);
     void deleteSelected();                // Delete
     void trimStartToCursor();             // Alt+[
     void trimEndToCursor();               // Alt+]
@@ -51,6 +63,7 @@ public:
     void setEventGain(int id, double gain);
     static constexpr double minTrackVolumeDb = -60.0, maxTrackVolumeDb = 24.0;
     void setTrackVolumeDb(int id, double db);
+    void setTrackColor(int id, QColor color, int linkedGroup=0);
     void copyClipColor(int id);
     void pasteClipColor(int id);
     bool hasCopiedClipColor() const { return m_copiedColor.has_value(); }
@@ -84,6 +97,8 @@ signals:
     void stateChanged();     // snapping/ripple/etc toggles or undo availability
 
 private:
+    int createTrack(TrackType type);
+    int insertMedia(const MediaInfo& media, Time at, int track, bool newTracks, bool select);
     void sortEvents();
     void rippleAfter(const std::vector<std::pair<int, Time>>& cuts);
     bool supportsClipColor(const Event& event) const;

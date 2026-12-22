@@ -2,9 +2,12 @@
 #include "engine/Compositor.h"
 #include "engine/AudioMixer.h"
 #include <memory>
+#include <QPainter>
 #include <QTimer>
+#include <QtConcurrentRun>
 
-PlaybackEngine::PlaybackEngine(QObject* parent) : QObject(parent) {
+PlaybackEngine::PlaybackEngine(QObject* parent, std::vector<ProjectSnapshot> cameraViews)
+    : QObject(parent), m_cameraViews(std::move(cameraViews)) {
     m_project = std::make_shared<ProjectData>();
     m_videoThread = std::thread([this] { videoLoop(); });
 }
@@ -136,6 +139,7 @@ void PlaybackEngine::videoLoop() {
     std::unique_ptr<Compositor> comp(new Compositor(true));
     QThreadPool layerWorkers;
     layerWorkers.setMaxThreadCount(2);
+    std::vector<Compositor> cameras(m_cameraViews.size(), Compositor(true));
     int64_t lastFrame = -1;
     uint64_t previousGeneration = 0;
     Time previousPosition = -1;
@@ -156,6 +160,7 @@ void PlaybackEngine::videoLoop() {
             }
             if (m_hwChanged) {
                 comp->setHardwareDecode(m_hw);
+                for (auto& camera : cameras) camera.setHardwareDecode(m_hw);
                 m_hwChanged = false;
             }
             if (m_reset) { comp->clearCache(); m_reset=false; }
@@ -196,8 +201,22 @@ void PlaybackEngine::videoLoop() {
         }
         lastFrame = playing ? fr : -1;
         Time ft = frameToTime(fr, proj->fps);
-        if (playing && speed==1.0) comp->preload(*proj,ft);
-        QImage img = comp->compose(*proj, ft, w, h, playing ? &layerWorkers : nullptr);
+        QImage img;
+        if (cameras.empty()) {
+            if (playing && speed==1.0) comp->preload(*proj,ft);
+            img = comp->compose(*proj, ft, w, h, playing ? &layerWorkers : nullptr);
+        } else {
+            std::vector<QFuture<QImage>> frames;
+            for (size_t i = 1; i < cameras.size(); ++i)
+                frames.push_back(QtConcurrent::run(&layerWorkers, [&, i, ft, w, h] {
+                    return cameras[i].compose(*m_cameraViews[i], ft, w, h);
+                }));
+            img = QImage(w * int(cameras.size()), h, QImage::Format_RGB32);
+            QPainter painter(&img);
+            painter.drawImage(0, 0, cameras.front().compose(*m_cameraViews.front(), ft, w, h));
+            for (size_t i = 0; i < frames.size(); ++i)
+                painter.drawImage(w * int(i + 1), 0, frames[i].result());
+        }
         if (playing && speed==1.0) {
             // Bound queued images if the window is busy (for example during import).
             if (m_pending.load()>=5) continue;
@@ -215,6 +234,6 @@ void PlaybackEngine::videoLoop() {
             },Qt::QueuedConnection);
             continue;
         }
-        emit frameReady(img, qint64(ft));
+        if (generation == m_generation) emit frameReady(img, qint64(ft));
     }
 }

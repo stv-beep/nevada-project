@@ -73,5 +73,5 @@ private:
 class QPainter;
 void drawFramed(QPainter& painter,const QImage& image,QSize output,QRect fit,const Framing& framing);
 void applyClipColor(QImage& image, const ClipColor& color);
-QRect fitRect(int srcW, int srcH, int dstW, int dstH, bool fill=false);
+QRect fitRect(int srcW, int srcH, int dstW, int dstH, bool fill=false, double rotation=0);
 double eventFade(const Event& e, Time t);
